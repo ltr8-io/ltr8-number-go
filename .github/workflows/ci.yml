@@ -36,7 +36,8 @@ jobs:
           check-latest: true
           cache: false
 
-      # TestHub asks the library every case of the suite, and fails where it finds none.
+      # TestHub asks the library every case of the suite but those of a lone surrogate, and fails where
+      # it finds none.
       - name: Fetch the hub's conformance suite
         run: ./scripts/fetch-references.sh
 

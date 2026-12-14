@@ -28,7 +28,7 @@ var (
 )
 
 func grammarFormat(constraints ...string) suiteFormat {
-	return suiteFormat{grammarOptions, []string{"CHARACTER", "END"}, constraints, []string{"max_length"}}
+	return suiteFormat{grammarOptions, []string{"CHARACTER", "END"}, constraints, []string{"max_length"}, false}
 }
 
 func parserFormat(options []string, reasons ...string) suiteFormat {
@@ -37,6 +37,7 @@ func parserFormat(options []string, reasons ...string) suiteFormat {
 		slices.Concat([]string{"CHARACTER", "END"}, reasons),
 		slices.Concat(lengthOptions, boundOptions),
 		[]string{"max_length"},
+		false,
 	}
 }
 
@@ -52,14 +53,14 @@ var formats = map[string]suiteFormat{
 	"hex-float":     parserFormat([]string{"refuse_overflow"}, "RANGE"),
 	"hex-float32":   parserFormat([]string{"refuse_overflow"}, "RANGE"),
 	"decimal":       parserFormat(nil, "SPECIAL_VALUE"),
-	"binary64-text": {},
+	"binary64-text": {writes: true},
 }
 
 // The cases of the suite at the commit that scripts/fetch-references.sh pins. A moved pin changes
 // them, and shows here what it brings.
 var wantCases = map[string]int{
-	"number": 1449, "scan": 101, "rational": 150, "complex": 195, "int64": 538, "integer": 560,
-	"decimal": 611, "binary64": 658, "binary32": 557, "hex-float": 445, "hex-float32": 425,
+	"number": 1565, "scan": 217, "rational": 174, "complex": 327, "int64": 666, "integer": 688,
+	"decimal": 739, "binary64": 786, "binary32": 685, "hex-float": 639, "hex-float32": 619,
 	"binary64-text": 3,
 }
 
@@ -110,8 +111,8 @@ func TestHub(t *testing.T) {
 	if !maps.Equal(counts, wantCases) {
 		t.Errorf("the cases by format:\n got %v\nwant %v", counts, wantCases)
 	}
-	if len(cases) != 5692 {
-		t.Errorf("%d cases, want 5692", len(cases))
+	if len(cases) != 7108 {
+		t.Errorf("%d cases, want 7108", len(cases))
 	}
 	if zeros != wantZeroMaxLength {
 		t.Errorf("%d cases of a max_length of 0, want %d", zeros, wantZeroMaxLength)
