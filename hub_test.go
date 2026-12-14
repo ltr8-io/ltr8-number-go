@@ -59,8 +59,8 @@ var formats = map[string]suiteFormat{
 // The cases of the suite at the commit that scripts/fetch-references.sh pins. A moved pin changes
 // them, and shows here what it brings.
 var wantCases = map[string]int{
-	"number": 1565, "scan": 217, "rational": 174, "complex": 327, "int64": 666, "integer": 688,
-	"decimal": 739, "binary64": 786, "binary32": 685, "hex-float": 639, "hex-float32": 619,
+	"number": 1663, "scan": 292, "rational": 232, "complex": 387, "int64": 726, "integer": 758,
+	"decimal": 795, "binary64": 858, "binary32": 741, "hex-float": 699, "hex-float32": 679,
 	"binary64-text": 3,
 }
 
@@ -111,8 +111,8 @@ func TestHub(t *testing.T) {
 	if !maps.Equal(counts, wantCases) {
 		t.Errorf("the cases by format:\n got %v\nwant %v", counts, wantCases)
 	}
-	if len(cases) != 7108 {
-		t.Errorf("%d cases, want 7108", len(cases))
+	if len(cases) != 7833 {
+		t.Errorf("%d cases, want 7833", len(cases))
 	}
 	if zeros != wantZeroMaxLength {
 		t.Errorf("%d cases of a max_length of 0, want %d", zeros, wantZeroMaxLength)
@@ -161,6 +161,14 @@ func ask(c suiteCase) error {
 	answers := read(c, grammar, parser)
 	if len(c.options) == 0 {
 		answers = append(answers, read(c, number.Grammar{}, number.Parser{})...)
+	}
+	// The same bytes as a slice of a longer text are read as if they were all there is.
+	longer := "9" + c.text + "9"
+	slice := c
+	slice.text = longer[1 : 1+len(c.text)]
+	for _, a := range read(slice, grammar, parser) {
+		a.by += " of a slice"
+		answers = append(answers, a)
 	}
 	for _, a := range answers {
 		if err := judge(c, a); err != nil {
