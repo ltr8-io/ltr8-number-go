@@ -84,12 +84,19 @@ func (g Grammar) Parse(text string) (Form, error) {
 	return g.parse(text, false)
 }
 
+// A number's form, or a hexadecimal float's, which no caller is given.
 func (g Grammar) parse(text string, hexFloat bool) (Form, error) {
 	s, err := g.scanner(text)
 	if err != nil {
 		return Form{}, err
 	}
-	p, ok := s.number(hexFloat)
+	var p parts
+	var ok bool
+	if hexFloat {
+		p, ok = s.hexFloat()
+	} else {
+		p, ok = s.number()
+	}
 	if err := s.whole(ok); err != nil {
 		return Form{}, err
 	}
@@ -114,7 +121,7 @@ func (g Grammar) ScanBytes(text []byte) (end int, err error) { return scan(g, te
 
 func scan[T string | []byte](g Grammar, text T) (int, error) {
 	s := scanner[T]{options: g.options, text: text}
-	if _, ok := s.number(false); !ok {
+	if _, ok := s.number(); !ok {
 		return 0, s.refusal()
 	}
 	return s.pos, nil
@@ -146,32 +153,6 @@ func (g Grammar) ParseComplex(text string) (ComplexForm, error) {
 	}
 	f.text = text
 	return f, nil
-}
-
-// ParseHexFloat reads a hexadecimal floating constant of C, "0x1.8p3", to the nearest float64, ties
-// to even. It needs no AllowRadixPrefixes. It refuses no value for its range: one too large is an
-// infinity, and one too small a zero, each of the text's sign.
-func (g Grammar) ParseHexFloat(text string) (float64, error) {
-	s, err := g.scanner(text)
-	if err != nil {
-		return 0, err
-	}
-	p, ok := s.hexFloat()
-	if err := s.whole(ok); err != nil {
-		return 0, err
-	}
-	return Form{text: text, maxLength: g.options.MaxLength, parts: p}.round(64), nil
-}
-
-// ParseFloat32 reads a number, or a hexadecimal floating constant, to the nearest float32, ties to
-// even, rounded once from the exact value. It refuses no value for its range, as
-// [Grammar.ParseHexFloat] refuses none.
-func (g Grammar) ParseFloat32(text string) (float32, error) {
-	f, err := g.parse(text, true)
-	if err != nil {
-		return 0, err
-	}
-	return float32(f.round(32)), nil
 }
 
 // FormatFloat64 writes a value as a token that a grammar of every switch reads back to the same

@@ -49,7 +49,6 @@ func productions(switches int) map[string]*regexp.Regexp {
 		"rational":  lead + natural + "/" + run("[1-9]", "[0-9]"),
 		"complex":   lead + magnitude + "([-+]" + magnitude + ")?[ij]",
 		"hex-float": hexFloat,
-		"binary32":  "(" + number + "|" + hexFloat + ")",
 	}
 	expressions := map[string]*regexp.Regexp{}
 	for name, text := range texts {
@@ -59,12 +58,12 @@ func productions(switches int) map[string]*regexp.Regexp {
 }
 
 func readers(g number.Grammar) map[string]func(string) error {
+	parser := must(number.NewParser(g, number.ParserOptions{}))
 	return map[string]func(string) error{
 		"number":    func(text string) error { _, err := g.Parse(text); return err },
 		"rational":  func(text string) error { _, err := g.ParseRational(text); return err },
 		"complex":   func(text string) error { _, err := g.ParseComplex(text); return err },
-		"hex-float": func(text string) error { _, err := g.ParseHexFloat(text); return err },
-		"binary32":  func(text string) error { _, err := g.ParseFloat32(text); return err },
+		"hex-float": func(text string) error { _, err := parser.ParseHexFloat(text); return err },
 	}
 }
 
@@ -225,12 +224,33 @@ func TestLength(t *testing.T) {
 	}
 }
 
+// A string of Go may hold bytes that are no UTF-8. Each counts one, and no number has any. The
+// three that UTF-8 would give a surrogate, were it to encode one, are no exception.
+func TestBytesThatAreNoUTF8(t *testing.T) {
+	for _, bad := range []string{"\xed\xa0\x80", "\xff", "\xc3"} {
+		for name, read := range readers(grammarOf(allSwitches, 5)) {
+			for _, opening := range []string{"", "0", "-0"} {
+				err := read(opening + bad)
+				want := number.ParseError{Reason: number.ReasonCharacter, Index: len(opening)}
+				if refusal, ok := errors.AsType[*number.ParseError](err); !ok || *refusal != want {
+					t.Errorf("%s of %q: got %v, want %v", name, opening+bad, err, &want)
+				}
+			}
+			long := strings.Repeat("0", 6-len(bad)) + bad
+			if refusal, ok := errors.AsType[*number.ConstraintError](read(long)); !ok || refusal.Constraint != number.ConstraintMaxLength {
+				t.Errorf("%s of %q, 6 bytes: got %v", name, long, read(long))
+			}
+		}
+	}
+}
+
 func TestErrorsSayWhatIsWrong(t *testing.T) {
 	special := must(number.NewGrammar(number.GrammarOptions{AllowSpecialValues: true, MinLength: 1}))
 	options := number.ParserOptions{ExclusiveMax: new(number.NewDecimal(5, 2))}
 	parser := must(number.NewParser(special, options))
 	read := func(text string) error { _, err := parser.ParseInt64(text); return err }
-	float := func(text string) error { _, err := parser.ParseFloat64(text); return err }
+	finite := must(number.NewParser(special, number.ParserOptions{RefuseOverflow: true}))
+	float := func(text string) error { _, err := finite.ParseFloat64(text); return err }
 	decimal := func(text string) error { _, err := parser.ParseDecimal(text); return err }
 	for want, err := range map[string]error{
 		"number: unexpected character at index 1":                        read("1x"),

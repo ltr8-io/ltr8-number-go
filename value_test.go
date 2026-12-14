@@ -61,29 +61,114 @@ func randomDecimal(r *rand.Rand) string {
 
 func TestFloatsAgainstTheStandardLibrary(t *testing.T) {
 	r := rand.New(rand.NewPCG(3, 4))
-	grammar := grammarOf(allSwitches, 0)
-	parser := must(number.NewParser(grammar, number.ParserOptions{}))
 	for range 100_000 {
 		text := randomDecimal(r)
-		exact := ratOf(t, text)
-		nearest, _ := exact.Float64()
-		if strings.HasPrefix(text, "-") && exact.Sign() == 0 {
-			nearest = math.Copysign(0, -1)
+		if direct, _ := strconv.ParseFloat(text, 64); checkFloats(t, text, number.Parser.ParseFloat64, number.Parser.ParseFloat32) != direct {
+			t.Errorf("%q: strconv has %v", text, direct)
 		}
-		got, err := parser.ParseFloat64(text)
-		if math.IsInf(nearest, 0) {
-			if refusal, ok := errors.AsType[*number.ParseError](err); !ok || refusal.Reason != number.ReasonRange {
-				t.Errorf("%q: got %v, %v, want a refusal for its range", text, got, err)
-			}
-		} else if err != nil || math.Float64bits(got) != math.Float64bits(nearest) {
-			t.Errorf("%q: got %v, %v, want %v", text, got, err, nearest)
+	}
+}
+
+var (
+	plainFloats  = must(number.NewParser(grammarOf(allSwitches, 0), number.ParserOptions{}))
+	finiteFloats = must(number.NewParser(grammarOf(allSwitches, 0), number.ParserOptions{RefuseOverflow: true}))
+)
+
+// checkFloats holds the two floats of a text to math/big, and answers the float64. A parser that
+// refuses an overflow refuses where the nearest is an infinity, and there alone.
+func checkFloats(t *testing.T, text string, double func(number.Parser, string) (float64, error),
+	single func(number.Parser, string) (float32, error)) float64 {
+	t.Helper()
+	exact := ratOf(t, text)
+	nearest, _ := exact.Float64()
+	nearestSingle, _ := exact.Float32()
+	if strings.HasPrefix(text, "-") && exact.Sign() == 0 {
+		nearest, nearestSingle = math.Copysign(0, -1), float32(math.Copysign(0, -1))
+	}
+	overflow := number.ParseError{Reason: number.ReasonRange}
+	got, err := double(plainFloats, text)
+	if err != nil || bits64(got) != bits64(nearest) {
+		t.Errorf("%q: got %v, %v, want %v", text, got, err, nearest)
+	}
+	finite, err := double(finiteFloats, text)
+	if refusal, ok := errors.AsType[*number.ParseError](err); math.IsInf(nearest, 0) {
+		if !ok || *refusal != overflow || finite != 0 {
+			t.Errorf("%q: got %v, %v, want %v", text, finite, err, &overflow)
 		}
-		if direct, _ := strconv.ParseFloat(text, 64); err == nil && got != direct {
-			t.Errorf("%q: got %v, and strconv %v", text, got, direct)
+	} else if err != nil || bits64(finite) != bits64(nearest) {
+		t.Errorf("%q, no overflow: got %v, %v, want %v", text, finite, err, nearest)
+	}
+	gotSingle, err := single(plainFloats, text)
+	if err != nil || bits32(gotSingle) != bits32(nearestSingle) {
+		t.Errorf("%q: got the float32 %v, %v, want %v", text, gotSingle, err, nearestSingle)
+	}
+	finiteSingle, err := single(finiteFloats, text)
+	if refusal, ok := errors.AsType[*number.ParseError](err); math.IsInf(float64(nearestSingle), 0) {
+		if !ok || *refusal != overflow || finiteSingle != 0 {
+			t.Errorf("%q: got the float32 %v, %v, want %v", text, finiteSingle, err, &overflow)
 		}
-		single, _ := exact.Float32()
-		if got, err := grammar.ParseFloat32(text); err != nil || got != single {
-			t.Errorf("%q: got the float32 %v, %v, want %v", text, got, err, single)
+	} else if err != nil || bits32(finiteSingle) != bits32(nearestSingle) {
+		t.Errorf("%q, no overflow: got the float32 %v, %v, want %v", text, finiteSingle, err, nearestSingle)
+	}
+	return got
+}
+
+// A hexadecimal float of up to 30 digits. Half of them are digits that are nearly all zeros or all
+// ones at a power of two near an end of a float's range, so that they are at and beside the points
+// where a float rounds.
+func randomHexFloat(r *rand.Rand) string {
+	digits := func(n int) string {
+		var b strings.Builder
+		for range n {
+			b.WriteByte("0123456789abcdefABCDEF"[r.IntN(22)])
+		}
+		return b.String()
+	}
+	text := []string{"", "-", "+"}[r.IntN(3)] + "0x"
+	if r.IntN(2) == 0 {
+		ends := []int{-1075, -1074, -1022, 1023, -150, -149, -126, 127, 0}
+		power := ends[r.IntN(len(ends))] + r.IntN(3) - 1
+		run := strings.Repeat([]string{"0", "f"}[r.IntN(2)], []int{0, 4, 5, 12, 13}[r.IntN(5)])
+		return fmt.Sprintf("%s1.%s%s1p%d", text, run, []string{"", "7", "8", "e", "f"}[r.IntN(5)], power)
+	}
+	switch whole := 1 + r.IntN(15); r.IntN(3) {
+	case 0:
+		text += digits(whole)
+	case 1:
+		text += digits(whole) + "." + digits(1+r.IntN(15))
+	case 2:
+		text += "." + digits(whole)
+	}
+	return text + []string{"p", "P+", "p-"}[r.IntN(3)] + strconv.Itoa(r.IntN([]int{10, 200, 1200}[r.IntN(3)]))
+}
+
+func TestHexFloatsAgainstMathBig(t *testing.T) {
+	r := rand.New(rand.NewPCG(13, 14))
+	infinities, zeros := 0, 0
+	for range 100_000 {
+		text := randomHexFloat(r)
+		switch value := checkFloats(t, text, number.Parser.ParseHexFloat, number.Parser.ParseHexFloat32); {
+		case math.IsInf(value, 0):
+			infinities++
+		case value == 0:
+			zeros++
+		}
+	}
+	if infinities < 1000 || zeros < 1000 {
+		t.Errorf("%d infinities and %d zeros: too few to show much", infinities, zeros)
+	}
+}
+
+// A form takes no option, so there is nothing to refuse an overflow by. No case of the hub asks it.
+func TestAFormPastTheGreatestFloat(t *testing.T) {
+	grammar := grammarOf(allSwitches, 1024)
+	for text, want := range map[string]float64{
+		"1e999": math.Inf(1), "-1e999": math.Inf(-1), "0x" + strings.Repeat("f", 300): math.Inf(1),
+		"1.7976931348623158e308": math.MaxFloat64, "1.7976931348623159e308": math.Inf(1),
+		"-1e-999": math.Copysign(0, -1), "-.inf": math.Inf(-1),
+	} {
+		if got, err := must(grammar.Parse(text)).Float64(); err != nil || bits64(got) != bits64(want) {
+			t.Errorf("%.30q: got %v, %v, want %v", text, got, err, want)
 		}
 	}
 }
@@ -118,7 +203,7 @@ func TestBasedIntegersAreRoundedOnce(t *testing.T) {
 			if got, err := parser.ParseFloat64(text); err != nil || got != nearest {
 				t.Errorf("%s: got %v, %v, want %v", text, got, err, nearest)
 			}
-			if got, err := grammar.ParseFloat32(text); err != nil || got != single {
+			if got, err := parser.ParseFloat32(text); err != nil || got != single {
 				t.Errorf("%s: got the float32 %v, %v, want %v", text, got, err, single)
 			}
 			if got, err := parser.ParseBigInt(text); err != nil || got.Cmp(value) != 0 {
@@ -271,7 +356,8 @@ func TestBoundsAgainstMathBig(t *testing.T) {
 			broken[want]++
 			_, asDecimal := parser.ParseDecimal(text)
 			_, asFloat := parser.ParseFloat64(text)
-			for _, err := range []error{asDecimal, asFloat} {
+			_, asSingle := parser.ParseFloat32(text)
+			for _, err := range []error{asDecimal, asFloat, asSingle} {
 				var got number.Constraint
 				if refusal, ok := errors.AsType[*number.ConstraintError](err); ok {
 					got = refusal.Constraint
@@ -316,6 +402,88 @@ func TestFarExponentsUnderABound(t *testing.T) {
 	}
 }
 
+// A hexadecimal float is held to exact fractions at a bound and beside it, of every size a bound
+// may have and of exponents past them all, and so are its multiples.
+func TestHexFloatsUnderABoundAgainstMathBig(t *testing.T) {
+	r := rand.New(rand.NewPCG(15, 16))
+	grammar := grammarOf(allSwitches, 1024)
+	broken, kept := map[number.Constraint]int{}, 0
+	for range 20_000 {
+		// The text is one of a few digits, or one whose value is within a part in 2^60 of the bound.
+		power := []int{3, 40, 400, 8192}[r.IntN(4)]
+		unscaled, exponent := 1+r.Int64N([]int64{9, 1000, math.MaxInt64}[r.IntN(3)]), r.IntN(2*power+1)-power
+		bound := number.NewDecimal(unscaled, int32(exponent))
+		exact := ratOf(t, bound.String())
+		near := new(big.Float).SetPrec(64).SetRat(exact)
+		text := near.Text('p', 0)
+		switch r.IntN(4) {
+		case 0:
+			text = new(big.Float).SetPrec(64).Mul(near, big.NewFloat(1+0x1p-50)).Text('p', 0)
+		case 1:
+			text = fmt.Sprintf("0x%x.%xp%d", r.IntN(99), r.IntN(99), r.IntN(60)-30)
+		case 2:
+			text = fmt.Sprintf("0x%xp%d", r.IntN(99), (r.IntN(2)*2-1)*(28000+r.IntN(9000)))
+		}
+		value := ratOf(t, text)
+		if r.IntN(2) == 0 {
+			text, value = "-"+text, value.Neg(value)
+			if r.IntN(2) == 0 {
+				bound, exact = number.NewDecimal(-unscaled, int32(exponent)), exact.Neg(exact)
+			}
+		}
+		order := value.Cmp(exact)
+		for constraint, c := range map[number.Constraint]struct {
+			options number.ParserOptions
+			breaks  bool
+		}{
+			number.ConstraintMin:          {number.ParserOptions{Min: &bound}, order < 0},
+			number.ConstraintExclusiveMin: {number.ParserOptions{ExclusiveMin: &bound}, order <= 0},
+			number.ConstraintMax:          {number.ParserOptions{Max: &bound}, order > 0},
+			number.ConstraintExclusiveMax: {number.ParserOptions{ExclusiveMax: &bound}, order >= 0},
+			number.ConstraintMultipleOf: {number.ParserOptions{MultipleOf: &bound},
+				!new(big.Rat).Quo(value, exact).IsInt()},
+		} {
+			if constraint == number.ConstraintMultipleOf && bound.Sign() < 0 {
+				continue
+			}
+			_, err := must(number.NewParser(grammar, c.options)).ParseHexFloat(text)
+			refusal, refused := errors.AsType[*number.ConstraintError](err)
+			if refused != c.breaks || refused && refusal.Constraint != constraint || !refused && err != nil {
+				t.Errorf("%s under a %s of %v: got %v, want it refused: %t", text, constraint, bound, err, c.breaks)
+			}
+			if c.breaks {
+				broken[constraint]++
+			} else if constraint == number.ConstraintMultipleOf {
+				kept++
+			}
+		}
+	}
+	if len(broken) != 5 || kept < 200 {
+		t.Errorf("broken %v, and %d multiples: too few to show much", broken, kept)
+	}
+}
+
+// What stands in the text for an exponent that no integer holds is past every bound too.
+func TestFarBinaryExponentsUnderABound(t *testing.T) {
+	far := strings.Repeat("9", 30)
+	least, most := number.NewDecimal(1, -8192), number.NewDecimal(1, 8192)
+	for text, want := range map[string]string{
+		"0x1p" + far: "Max", "-0x1p" + far: "Min", "0x1p-" + far: "Min MultipleOf", "0x0p" + far: "Min",
+		"-0x1p-" + far: "Min MultipleOf",
+	} {
+		got := ""
+		for _, options := range []number.ParserOptions{{Min: &least}, {Max: &most}, {MultipleOf: &least}} {
+			_, err := must(number.NewParser(number.Grammar{}, options)).ParseHexFloat(text)
+			if refusal, ok := errors.AsType[*number.ConstraintError](err); ok {
+				got += " " + string(refusal.Constraint)
+			}
+		}
+		if got = strings.TrimSpace(got); got != want {
+			t.Errorf("%s: refused by %q, want %q", text, got, want)
+		}
+	}
+}
+
 // What is beside a refusal is the zero value, and never the value refused.
 func TestNoValueIsBesideARefusal(t *testing.T) {
 	parser := must(number.NewParser(number.Grammar{}, number.ParserOptions{Max: new(number.NewDecimal(4, 0))}))
@@ -323,13 +491,16 @@ func TestNoValueIsBesideARefusal(t *testing.T) {
 	b, bigErr := parser.ParseBigInt("5")
 	v, floatErr := parser.ParseFloat64("5")
 	d, decimalErr := parser.ParseDecimal("5")
-	for _, err := range []error{intErr, bigErr, floatErr, decimalErr} {
+	single, singleErr := parser.ParseFloat32("5")
+	hex, hexErr := parser.ParseHexFloat("0x5p0")
+	hexSingle, hexSingleErr := parser.ParseHexFloat32("0x5p0")
+	for _, err := range []error{intErr, bigErr, floatErr, decimalErr, singleErr, hexErr, hexSingleErr} {
 		if refusal, ok := errors.AsType[*number.ConstraintError](err); !ok || refusal.Constraint != number.ConstraintMax {
 			t.Errorf("got %v", err)
 		}
 	}
-	if i != 0 || b != nil || v != 0 || d.Sign() != 0 {
-		t.Errorf("got %d, %v, %v, %v", i, b, v, d)
+	if i != 0 || b != nil || v != 0 || d.Sign() != 0 || single != 0 || hex != 0 || hexSingle != 0 {
+		t.Errorf("got %d, %v, %v, %v, %v, %v, %v", i, b, v, d, single, hex, hexSingle)
 	}
 }
 
@@ -620,7 +791,7 @@ func TestFormatFloat64ReadsBack(t *testing.T) {
 // A caller who holds bytes writes string(b). For a short number that is on the stack, as long as no
 // read keeps the text.
 func TestReadsOfBytesAllocateNothing(t *testing.T) {
-	document := []byte(`[1234567890.25,0.1]`)
+	document, hexadecimal := []byte(`[1234567890.25,0.1]`), []byte(`[0x1.8p-3]`)
 	options := number.ParserOptions{Min: new(number.NewDecimal(0, 0)), AllowIntegralDecimals: true}
 	bounded := must(number.NewParser(number.Grammar{}, options))
 	for name, read := range map[string]func(){
@@ -631,6 +802,11 @@ func TestReadsOfBytesAllocateNothing(t *testing.T) {
 			must(bounded.ParseInt64(string(document[1:11])))
 		},
 		"Float64": func() { must(number.Parser{}.ParseFloat64(string(document[15:18]))) },
+		"Float32": func() { must(number.Parser{}.ParseFloat32(string(document[15:18]))) },
+		"Float64, bounded": func() {
+			must(bounded.ParseFloat64(string(document[1:11])))
+		},
+		"HexFloat": func() { must(number.Parser{}.ParseHexFloat(string(hexadecimal[1:9]))) },
 	} {
 		if n := testing.AllocsPerRun(100, read); n != 0 {
 			t.Errorf("%s allocates %v times", name, n)
@@ -670,6 +846,9 @@ func longTexts() []string {
 		"0x" + strings.Repeat("F", 1022),
 		"0b" + strings.Repeat("1", 1022),
 		"0x." + sevens[:1000] + "p-99999999",
+		"0x" + sevens[:1000] + "p99999999", "0x1p-99999999999999999999999", "0x1p99999999999999999999999",
+		// Beside 1e-8192 and 1e8192.
+		"0x" + sevens[:1000] + "p-31212", "0x" + sevens[:1000] + "p23214", "0x1p-27214", "0x1p27214",
 		"1" + strings.Repeat("_0", 511),
 		"0." + strings.Repeat("0", 323) + "2470328229206232720" + sevens[:680],
 		"0." + strings.Repeat("0", 1021) + "1",
@@ -710,6 +889,7 @@ func TestNoTextIsCostly(t *testing.T) {
 			reads["int64"+suffix] = func() { parser.ParseInt64(text) }
 			reads["BigInt"+suffix] = func() { parser.ParseBigInt(text) }
 			reads["float64"+suffix] = func() { parser.ParseFloat64(text) }
+			reads["hexadecimal"+suffix] = func() { parser.ParseHexFloat(text) }
 			reads["Decimal"+suffix] = func() {
 				if d, err := parser.ParseDecimal(text); err == nil {
 					_, _ = d.String(), d.Cmp(step)
@@ -727,7 +907,7 @@ func TestNoTextIsCostly(t *testing.T) {
 			took := time.Since(start) / runs
 			runtime.ReadMemStats(&after)
 			// Far above what each takes, and far below what a power of ten written out would: the
-			// slowest is some 0.1 ms, and the largest some 20 KB.
+			// slowest is some 0.1 ms, and the largest some 30 KB.
 			if took > 20*time.Millisecond {
 				t.Errorf("%s of %.40q, %d bytes, takes %v", name, text, len(text), took)
 			}

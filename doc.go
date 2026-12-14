@@ -1,9 +1,10 @@
 // Package number reads a number's text in full, against a grammar the caller sets, and gives the
 // number's form as written and its exact value.
 //
-// The zero [Parser] reads RFC 8259's number, JSON's, to an int64, a float64, a [math/big.Int] or an
-// exact [Decimal]. [GrammarOptions] admits wider forms, such as "0xFF" and "1_000", and
-// [ParserOptions] holds a value to bounds and to a step.
+// The zero [Parser] reads RFC 8259's number, JSON's, to an int64, a [math/big.Int], an exact
+// [Decimal], or the nearest float64 or float32, which may be an infinity. [GrammarOptions] admits
+// wider forms, such as "0xFF" and "1_000", and [ParserOptions] holds a value to bounds and to a
+// step.
 //
 // A text is at most 128 bytes long unless a grammar admits more, and at most 1,024 in any. A read
 // refuses with a [*ParseError] or a [*ConstraintError]. No text panics.

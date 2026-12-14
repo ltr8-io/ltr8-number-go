@@ -3,6 +3,7 @@ package number
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 )
 
@@ -13,13 +14,17 @@ const (
 )
 
 // ParserOptions says which values a [Parser] admits. A bound or a step that is nil is not set. Each
-// judges the exact value that the text writes, and never the float64 it rounds to.
+// judges the exact value that the text writes, and never the float it rounds to. So a Max past the
+// greatest float admits a text that is read as an infinity.
 //
 // A bound or a step has at most 1,024 digits, and a power of ten from -8,192 to 8,192.
 type ParserOptions struct {
 	// AllowIntegralDecimals reads a decimal whose value is an integer, "1.0" or "1e3", where an
 	// integer is asked for.
 	AllowIntegralDecimals bool
+	// RefuseOverflow refuses a finite number that a read of a float rounds to an infinity. It refuses
+	// no ".inf", and nothing that is rounded to a zero.
+	RefuseOverflow bool
 
 	Min          *Decimal // The least value.
 	ExclusiveMin *Decimal // What every value is above. It is not set with Min.
@@ -32,10 +37,11 @@ type ParserOptions struct {
 // admits every value. A Parser never changes, and may be used by many goroutines at once.
 //
 // A text is refused as [Grammar.Parse] refuses it, then for a value its type does not hold, and then
-// for a bound: the lower, the upper, then the step. Only [Parser.ParseFloat64] rounds.
+// for a bound: the lower, the upper, then the step. Only the four reads of a float round.
 type Parser struct {
 	grammar               Grammar
 	allowIntegralDecimals bool
+	refuseOverflow        bool
 	bounds                *bounds
 }
 
@@ -54,7 +60,11 @@ type bound struct {
 // is both inclusive and exclusive, a MultipleOf that is not above zero, and a bound or a step past
 // its size.
 func NewParser(grammar Grammar, options ParserOptions) (Parser, error) {
-	p := Parser{grammar: grammar, allowIntegralDecimals: options.AllowIntegralDecimals}
+	p := Parser{
+		grammar:               grammar,
+		allowIntegralDecimals: options.AllowIntegralDecimals,
+		refuseOverflow:        options.RefuseOverflow,
+	}
 	lower, err := oneBound(options.Min, options.ExclusiveMin, ConstraintMin, ConstraintExclusiveMin)
 	if err != nil {
 		return Parser{}, err
@@ -169,17 +179,42 @@ func (p Parser) ParseBigInt(text string) (*big.Int, error) {
 	return value, nil
 }
 
-// ParseFloat64 reads a number to the nearest float64, ties to even. A number past the greatest is
-// refused, and one too small is a zero of its sign. It reads NaN and the infinities where the grammar
-// admits them.
+// ParseFloat64 reads a number to the nearest float64, ties to even. One past the greatest is an
+// infinity, unless RefuseOverflow is set, and one too small is a zero, each of the text's sign. It
+// reads NaN and the infinities where the grammar admits them.
 func (p Parser) ParseFloat64(text string) (float64, error) {
-	f, err := p.grammar.Parse(text)
+	return p.float(text, false, 64)
+}
+
+// ParseFloat32 reads a number to the nearest float32 as [Parser.ParseFloat64] reads one to the
+// nearest float64, rounded once from the exact value.
+func (p Parser) ParseFloat32(text string) (float32, error) {
+	value, err := p.float(text, false, 32)
+	return float32(value), err
+}
+
+// ParseHexFloat reads a hexadecimal floating constant of C, "0x1.8p3", to the nearest float64, as
+// [Parser.ParseFloat64] reads a number. Only this and [Parser.ParseHexFloat32] take one, and neither
+// needs AllowRadixPrefixes.
+func (p Parser) ParseHexFloat(text string) (float64, error) {
+	return p.float(text, true, 64)
+}
+
+// ParseHexFloat32 reads what [Parser.ParseHexFloat] does to the nearest float32, rounded once from
+// the exact value.
+func (p Parser) ParseHexFloat32(text string) (float32, error) {
+	value, err := p.float(text, true, 32)
+	return float32(value), err
+}
+
+func (p Parser) float(text string, hexFloat bool, bits int) (float64, error) {
+	f, err := p.grammar.parse(text, hexFloat)
 	if err != nil {
 		return 0, err
 	}
-	value, err := f.Float64()
-	if err != nil {
-		return 0, err
+	value := f.round(bits)
+	if p.refuseOverflow && math.IsInf(value, 0) && f.Kind() != KindInfinity {
+		return 0, &ParseError{ReasonRange, 0}
 	}
 	if err := p.check(f); err != nil {
 		return 0, err
@@ -209,17 +244,26 @@ func (p Parser) check(f Form) error {
 	if p.bounds == nil {
 		return nil
 	}
+	var decimal Decimal
+	var binary binary
+	if f.Kind() == kindHexFloat {
+		binary = f.binary()
+	} else {
+		decimal = f.exact()
+	}
 	// A NaN breaks every bound, an infinity the one on its side, and neither is a multiple.
-	isNaN, isInfinite := f.Kind() == KindNaN, f.Kind() == KindInfinity
-	value := f.exact() // Of no account for those two.
+	isNaN := f.Kind() == KindNaN
 	order := func(b *bound) int {
-		switch {
-		case !isInfinite:
-			return value.Cmp(b.Decimal)
-		case f.Sign() == "-":
-			return -1
+		switch f.Kind() {
+		case kindHexFloat:
+			return binary.Cmp(b.Decimal)
+		case KindInfinity:
+			if f.Sign() == "-" {
+				return -1
+			}
+			return 1
 		}
-		return 1
+		return decimal.Cmp(b.Decimal)
 	}
 	if b := p.bounds.lower; b != nil {
 		if o := order(b); isNaN || o < 0 || o == 0 && b.exclusive {
@@ -231,8 +275,18 @@ func (p Parser) check(f Form) error {
 			return &ConstraintError{Constraint: b.constraint}
 		}
 	}
-	if step := p.bounds.step; step != nil && (isNaN || isInfinite || !value.isMultipleOf(*step)) {
-		return &ConstraintError{Constraint: ConstraintMultipleOf}
+	if step := p.bounds.step; step != nil {
+		multiple := false
+		switch f.Kind() {
+		case KindNaN, KindInfinity:
+		case kindHexFloat:
+			multiple = binary.isMultipleOf(*step)
+		default:
+			multiple = decimal.isMultipleOf(*step)
+		}
+		if !multiple {
+			return &ConstraintError{Constraint: ConstraintMultipleOf}
+		}
 	}
 	return nil
 }

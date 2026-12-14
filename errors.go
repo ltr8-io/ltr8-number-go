@@ -16,7 +16,8 @@ const (
 	ReasonDecimal Reason = "DECIMAL"
 	// ReasonSpecialValue: the text is NaN or an infinity, and the type asked for holds neither.
 	ReasonSpecialValue Reason = "SPECIAL_VALUE"
-	// ReasonRange: the type asked for does not hold the value.
+	// ReasonRange: an int64 was asked for and does not hold the value, or RefuseOverflow is set and
+	// the nearest float to a finite number is an infinity.
 	ReasonRange Reason = "RANGE"
 )
 

@@ -1,6 +1,7 @@
 package number_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -49,6 +50,23 @@ func BenchmarkRead(b *testing.B) {
 	run("decimal/step", "0e-1023", func(text string) error { _, err := stepped.ParseDecimal(text); return err })
 	run("decimal/step-digits", digits, func(text string) error { _, err := stepped.ParseDecimal(text); return err })
 	run("form/1024", digits, func(text string) error { _, err := long().Parse(text); return err })
+	run("float32/0.1", "0.1", func(text string) error { _, err := plain.ParseFloat32(text); return err })
+	run("hex/0x1.8p-3", "0x1.8p-3", func(text string) error { _, err := plain.ParseHexFloat(text); return err })
+	bounded := func(bound number.Decimal) func(string) error {
+		parser := must(number.NewParser(long(), number.ParserOptions{Min: &bound, MultipleOf: &bound}))
+		return func(text string) error {
+			_, err := parser.ParseHexFloat(text)
+			if _, ok := errors.AsType[*number.ConstraintError](err); ok {
+				return nil
+			}
+			return err
+		}
+	}
+	run("hex/cents", "0x1.8p3", bounded(number.NewDecimal(1, -2)))
+	run("hex/far", "0x1p-99999999999999999999", bounded(number.NewDecimal(1, -2)))
+	run("hex/beside-the-least-bound", "0x1p-27213", bounded(number.NewDecimal(1, -8192)))
+	run("hex/a-step-of-many-digits", "0x1p27213", bounded(must(step.Decimal())))
+	run("hex/a-step-of-a-great-power", "0x1p27214", bounded(number.NewDecimal(1, 8192)))
 	b.Run("bounds", func(b *testing.B) {
 		most := must(step.BigInt())
 		options := number.ParserOptions{

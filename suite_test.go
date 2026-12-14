@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,10 +34,13 @@ type suiteCase struct {
 	format  string
 	options map[string]json.RawMessage
 
-	// The bytes of the input or of the octets. A lone surrogate is the three bytes that UTF-8 would
-	// give it, were it to encode one.
+	// The bytes of the input or of the octets.
 	text    string
 	hasText bool
+
+	// Whether a text of the case holds a lone surrogate, which no bytes do. Those in text are then of
+	// another text, and the case is not asked.
+	loneSurrogate bool
 
 	value    json.RawMessage
 	accepted json.RawMessage
@@ -177,10 +181,12 @@ func readCase(raw json.RawMessage, family string, formats map[string]suiteFormat
 	if err != nil {
 		return c, err
 	}
+	var content any
 	if err := errors.Join(json.Unmarshal(members["id"], &c.id),
-		json.Unmarshal(members["format"], &c.format)); err != nil {
+		json.Unmarshal(members["format"], &c.format), json.Unmarshal(raw, &content)); err != nil {
 		return c, err
 	}
+	c.loneSurrogate = holdsLoneSurrogate(content)
 	if name, ok := strings.CutPrefix(c.id, family+"."); !ok || !caseName.MatchString(name) {
 		return c, errors.New("an id that is not of its family")
 	}
@@ -218,7 +224,7 @@ func readCase(raw json.RawMessage, family string, formats map[string]suiteFormat
 		if points, err = readText(members["input"]); err != nil {
 			return c, fmt.Errorf("input: %w", err)
 		}
-		c.text, c.hasText = encode(points), true
+		c.text, c.hasText = string(points), true
 	case has("octets"):
 		var digits string
 		if err := json.Unmarshal(members["octets"], &digits); err != nil {
@@ -236,7 +242,7 @@ func readCase(raw json.RawMessage, family string, formats map[string]suiteFormat
 		if err != nil {
 			return c, fmt.Errorf("written: %w", err)
 		}
-		written := encode(points)
+		written := string(points)
 		c.written = &written
 	}
 	if has("refused") {
@@ -295,12 +301,26 @@ func (c *suiteCase) readRefusal(raw json.RawMessage, format suiteFormat, points 
 		return fmt.Errorf("an index, %d, outside the text", c.index)
 	}
 	if ofPoints {
-		c.index = len(encode(points[:c.index]))
+		c.index = len(string(points[:c.index]))
 	}
 	return nil
 }
 
 func isSurrogate(r rune) bool { return 0xd800 <= r && r <= 0xdfff }
+
+// The contract lets nothing but such a text be an array that holds an integer of that range.
+func holdsLoneSurrogate(content any) bool {
+	switch v := content.(type) {
+	case []any:
+		return slices.ContainsFunc(v, func(member any) bool {
+			point, ok := member.(float64)
+			return ok && 0xd800 <= point && point <= 0xdfff || holdsLoneSurrogate(member)
+		})
+	case map[string]any:
+		return slices.ContainsFunc(slices.Collect(maps.Values(v)), holdsLoneSurrogate)
+	}
+	return false
+}
 
 // readText reads a text value: a string, or an array of code points one of which is a lone surrogate.
 func readText(raw json.RawMessage) ([]rune, error) {
@@ -334,18 +354,6 @@ func readText(raw json.RawMessage) ([]rune, error) {
 	return points, nil
 }
 
-func encode(points []rune) string {
-	var b []byte
-	for _, r := range points {
-		if isSurrogate(r) {
-			b = append(b, 0xe0|byte(r>>12), 0x80|byte(r>>6)&0xbf, 0x80|byte(r)&0xbf)
-		} else {
-			b = utf8.AppendRune(b, r)
-		}
-	}
-	return string(b)
-}
-
 // hubDirectory is the hub's checkout that scripts/fetch-references.sh makes, or the one that an
 // environment variable names, so that a change to a suite can be tried before its commit is pinned.
 func hubDirectory(t *testing.T, name, variable string) string {
@@ -363,20 +371,20 @@ func hubDirectory(t *testing.T, name, variable string) string {
 // A reader that took a breach of the contract for a case would hold the library to nothing there.
 func TestTextValues(t *testing.T) {
 	const backslash = "\x5c"
-	for raw, want := range map[string]string{
-		`"1"`:                      "1",
-		`"` + backslash + `ufffd"`: "\xef\xbf\xbd",
-		`[49, 55296]`:              "1\xed\xa0\x80",
-		`[56320, 55296]`:           "\xed\xb0\x80\xed\xa0\x80",
-		`"` + backslash + `ud83d` + backslash + `ude00"`: "\xf0\x9f\x98\x80",
+	for raw, want := range map[string][]rune{
+		`"1"`:                      {'1'},
+		`"` + backslash + `ufffd"`: {0xfffd},
+		`[49, 55296]`:              {'1', 0xd800},
+		`[56320, 55296]`:           {0xdc00, 0xd800},
+		`"` + backslash + `ud83d` + backslash + `ude00"`: {0x1f600},
 	} {
-		if points, err := readText(json.RawMessage(raw)); err != nil || encode(points) != want {
-			t.Errorf("%s: got %q, %v, want %q", raw, encode(points), err, want)
+		if points, err := readText(json.RawMessage(raw)); err != nil || !slices.Equal(points, want) {
+			t.Errorf("%s: got %U, %v, want %U", raw, points, err, want)
 		}
 	}
 	for _, raw := range []string{`"` + backslash + `ud800"`, `[49]`, `[]`, `[55296, 56320]`, `[1114112, 55296]`, `[-1, 55296]`, `1`} {
 		if points, err := readText(json.RawMessage(raw)); err == nil {
-			t.Errorf("%s: got %q, want a fault", raw, encode(points))
+			t.Errorf("%s: got %U, want a fault", raw, points)
 		}
 	}
 }

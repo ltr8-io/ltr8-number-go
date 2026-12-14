@@ -119,8 +119,7 @@ func (s *scanner[T]) decimalExponent(p *parts) (ok bool) {
 	return ok
 }
 
-// A number, or a hex-float beside it where the caller asks for a binary32.
-func (s *scanner[T]) number(hexFloat bool) (p parts, ok bool) {
+func (s *scanner[T]) number() (p parts, ok bool) {
 	p.sign = s.lead()
 	if (s.options.AllowLeadingPoint || s.options.AllowSpecialValues) && s.take('.') {
 		return p, s.afterLeadingPoint(&p)
@@ -129,18 +128,19 @@ func (s *scanner[T]) number(hexFloat bool) (p parts, ok bool) {
 	if p.digits, ok = s.natural(); !ok {
 		return p, false
 	}
-	if s.text[p.digits.from] == '0' {
-		based := s.options.AllowRadixPrefixes
+	if s.options.AllowRadixPrefixes && s.text[p.digits.from] == '0' {
+		radix := byte(0)
 		switch {
-		case (based || hexFloat) && s.take('x'):
-			return p, s.afterHexPrefix(&p, based, hexFloat)
-		case based && s.take('o'):
+		case s.take('x'):
+			radix = 16
+		case s.take('o'):
+			radix = 8
+		case s.take('b'):
+			radix = 2
+		}
+		if radix != 0 {
 			p.kind = KindBasedInteger
-			p.digits, ok = s.digits(8)
-			return p, ok
-		case based && s.take('b'):
-			p.kind = KindBasedInteger
-			p.digits, ok = s.digits(2)
+			p.digits, ok = s.digits(radix)
 			return p, ok
 		}
 	}
@@ -161,35 +161,30 @@ func (s *scanner[T]) afterLeadingPoint(p *parts) bool {
 	return s.options.AllowLeadingPoint && s.fraction(p)
 }
 
-// After "0x": a based integer, a hex-float, or either.
-func (s *scanner[T]) afterHexPrefix(p *parts, based, hexFloat bool) (ok bool) {
-	p.kind = KindBasedInteger
-	if !hexFloat || s.pos == len(s.text) || s.text[s.pos] != '.' {
+func (s *scanner[T]) hexFloat() (p parts, ok bool) {
+	p.kind = kindHexFloat
+	p.sign = s.lead()
+	if !s.takeAll("0x") {
+		return p, false
+	}
+	point := s.take('.')
+	if !point {
 		if p.digits, ok = s.digits(16); !ok {
-			return false
+			return p, false
 		}
+		point = s.take('.')
 	}
-	if !hexFloat {
-		return true
-	}
-	if s.take('.') {
-		based = false
-		if _, ok := s.digits(16); !ok {
-			return false
+	if point {
+		if p.fraction, ok = s.digits(16); !ok {
+			return p, false
 		}
 	}
 	if !s.take('p') && !s.take('P') {
-		return based
+		return p, false
 	}
-	p.kind = kindHexFloat
-	s.sign(true)
-	_, ok = s.digits(10)
-	return ok
-}
-
-func (s *scanner[T]) hexFloat() (p parts, ok bool) {
-	p.sign = s.lead()
-	return p, s.takeAll("0x") && s.afterHexPrefix(&p, false, true)
+	p.exponentSign = s.sign(true)
+	p.exponent, ok = s.digits(10)
+	return p, ok
 }
 
 func (s *scanner[T]) rational() (f RationalForm, ok bool) {

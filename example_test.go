@@ -56,6 +56,21 @@ func ExampleNewParser() {
 	// 0 number: value is refused by Min
 }
 
+func ExampleParser_ParseFloat64() {
+	fmt.Println(number.Parser{}.ParseFloat64("1e999"))
+
+	finite, err := number.NewParser(number.Grammar{}, number.ParserOptions{RefuseOverflow: true})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(finite.ParseFloat64("1e999"))
+	fmt.Println(finite.ParseFloat64("1e-400"))
+	// Output:
+	// +Inf <nil>
+	// 0 number: value out of range
+	// 0 <nil>
+}
+
 func ExampleGrammar_Parse() {
 	grammar, err := number.NewGrammar(number.GrammarOptions{AllowRadixPrefixes: true})
 	if err != nil {
