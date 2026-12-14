@@ -3,6 +3,10 @@
 A Go package, `number`, that reads a number's text in full and gives its exact value: RFC 8259's
 `number`, and the forms other standards define.
 
+`grammar.go` holds the options of a grammar and its reads, `scanner.go` the rules, a method each,
+and `form.go` what they read and its values. `parser.go` holds the typed reads, the bounds and the
+step, `decimal.go` the exact decimal, and `errors.go` the refusals.
+
 `README.md` is the account a consumer reads.
 
 This repository is the Go port of the ltr8-number project, one library in several languages,
@@ -42,7 +46,8 @@ Five rules are the project's:
 test -z "$(gofmt -l .)"
 go mod tidy -diff
 go vet ./...
-go test -race ./...
+go test ./...
+go test -run '^$' -fuzz FuzzRead -fuzztime 30s -fuzzminimizetime 10x .
 GOARCH=386 go test ./...           # where an int has 32 bits; it runs on x86 alone
 ```
 
@@ -50,7 +55,12 @@ CI runs the job on Go 1.26.0, the oldest `go.mod` admits, and on the newest 1.27
 `GOTOOLCHAIN=go1.26.0 go test ./...` runs another Go than the one installed.
 
 The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
-any other.
+any other. **A suite that is not fetched fails the tests**, and is never skipped. `LTR8_HUB_NUMBER`
+names another checkout of the hub, so that this port is tested on a change to the suite before the
+pin moves. `go test -bench .` times a read of each kind.
+
+A text that the fuzzing finds at fault is written to `testdata/fuzz/`, and is committed with the
+fix: every test run reads it from then on.
 
 ## A change
 
@@ -94,4 +104,44 @@ is made here before that word, and nothing asks the proxy or pkg.go.dev for this
 
 Each is easy to break silently; the test that holds it is named.
 
-None yet: there is no code to hold one.
+- **Every case of the hub's suite runs and passes** (`TestHub`). The port declares no capability
+  lacking: a Go string holds any bytes, so a lone surrogate is the three bytes that UTF-8 would give
+  it. The counts are asserted, so a change of the pin changes them. `suite_test.go` reads a hub's
+  suite and knows nothing of numbers, so that another port copies it.
+- **A `MaxLength` of 0 is one not set**, where the hub's suite refuses it. That is the port's one
+  difference, in the hub's `docs/differences.md`, and ten cases are held to the hub's rule for it
+  (`TestHub`).
+- **The scanner is the hub's ABNF, a method a rule, and takes a byte only where some text has it
+  there.** Where it stops is then a refusal's index. `TestShortTexts` and
+  `TestRandomTextsAgainstTheABNF` read the ABNF a second way, as regular expressions, and ask both.
+- **A text of a length the grammar does not admit is refused before any of it is read**, by every
+  read but a scan (`TestLength`).
+- **No read does work in proportion to an exponent.** A value is compared, and its step judged, on
+  its digits and its power of ten, and the digits are counted before a zero is written out
+  (`TestNoTextIsCostly`, `TestValuesAreHeldToTheirDigits`). An exponent is capped only far past
+  every bound and its digits (`TestFarExponentsUnderABound`).
+- **An exact value has at most `MaxLength` digits written out**, and a form holds the limit of the
+  grammar that read it (`TestValuesAreHeldToTheirDigits`).
+- **No text panics**, and every read of a text agrees with the others (`FuzzRead`).
+- **A bound and a step judge the exact value of the text**, never the `float64` it rounds to
+  (`TestHub`, `TestBoundsAgainstMathBig`).
+- **A read rounds once**, to a `float64` or a `float32`. `strconv` rounds a decimal and a
+  hexadecimal float, and `math/big` an integer of a base (`TestFloatsAgainstTheStandardLibrary`,
+  `TestBasedIntegersAreRoundedOnce`). The NaN is the hub's, which `math.NaN` is not.
+- **A `Decimal` never changes, and no `*big.Int` is shared** with a caller, in or out
+  (`TestNothingIsShared`).
+- **A `Decimal` is written to a JSON number of the same digits and power of ten**, which reads back
+  to them where it is within a read's limit of 1,024 (`TestDecimalJSON`,
+  `TestDecimalsAgainstMathBig`). One past it is written and not read back
+  (`TestNotEveryDecimalReadsBack`). What is written is seen in every caller's documents, so a change
+  of it breaks them.
+- **A `Decimal` is read from text by RFC 8259's form alone**, whatever calls it
+  (`TestDecimalFromText`).
+- **`Grammar`, `Parser`, `Form` and `Decimal` cannot be compared with `==`**, since two that behave
+  alike may differ in their fields (`TestWhatCannotBeCompared`).
+- **No error and no value holds the text**, so an error is safe to log, a value keeps no document
+  alive, and a caller's `string(b)` of a short number allocates nothing
+  (`TestReadsOfBytesAllocateNothing`,
+  `TestAValueKeepsNoText`).
+- **The zero value of each type is of use**, or refuses as the empty text does (`TestZeroValues`).
+- **The README's examples are the example tests** (`TestReadmeExamplesAreRun`).
