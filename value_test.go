@@ -463,6 +463,33 @@ func TestHexFloatsUnderABoundAgainstMathBig(t *testing.T) {
 	}
 }
 
+// A power of two or of five that the text and the step share is taken from both, and counts once.
+func TestMultiplesOfAStep(t *testing.T) {
+	for _, c := range []struct {
+		text     string
+		unscaled int64
+		exponent int32
+		multiple bool
+	}{
+		{"0x4p-2", 2, 0, false}, // 1
+		{"0x4p-1", 2, 0, true},  // 2
+		{"0x1p-1", 5, -1, true}, // 0.5
+		{"0x1p-2", 5, -1, false},
+		{"0x14p0", 5, 1, false}, // 20, and steps of 50
+		{"0x32p0", 5, 1, true},
+		{"-0x1.9p6", 1, 2, true}, // -100
+		{"0x1p2", 1, 1, false},
+		{"0x0p5", 7, 3, true},
+	} {
+		parser := must(number.NewParser(number.Grammar{}, number.ParserOptions{
+			MultipleOf: new(number.NewDecimal(c.unscaled, c.exponent)),
+		}))
+		if _, err := parser.ParseHexFloat(c.text); (err == nil) != c.multiple {
+			t.Errorf("%s in steps of %de%d: %v", c.text, c.unscaled, c.exponent, err)
+		}
+	}
+}
+
 // What stands in the text for an exponent that no integer holds is past every bound too.
 func TestFarBinaryExponentsUnderABound(t *testing.T) {
 	far := strings.Repeat("9", 30)
