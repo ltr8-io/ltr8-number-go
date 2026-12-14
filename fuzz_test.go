@@ -47,7 +47,7 @@ func FuzzRead(f *testing.F) {
 		single, singleErr := grammar.ParseFloat32(text)
 		hex, hexErr := grammar.ParseHexFloat(text)
 		for name, wrong := range map[string]bool{
-			"Scan": scanErr != nil && end != 0, "Parse": err != nil && form != number.Form{},
+			"Scan": scanErr != nil && end != 0, "Parse": err != nil && form.String()+string(form.Kind()) != "",
 			"int64": intErr != nil && i != 0, "big.Int": bigErr != nil && b != nil,
 			"float64": floatErr != nil && v != 0, "Decimal": decimalErr != nil && (d.Sign() != 0 || d.Exponent() != 0),
 			"float32": singleErr != nil && single != 0, "hexadecimal": hexErr != nil && hex != 0,

@@ -93,7 +93,7 @@ func (g Grammar) parse(text string, hexFloat bool) (Form, error) {
 	if err := s.whole(ok); err != nil {
 		return Form{}, err
 	}
-	return Form{text, g.options.MaxLength, p}, nil
+	return Form{text: text, maxLength: g.options.MaxLength, parts: p}, nil
 }
 
 // Valid reports whether text is a number that [Grammar.Parse] reads.
@@ -160,7 +160,7 @@ func (g Grammar) ParseHexFloat(text string) (float64, error) {
 	if err := s.whole(ok); err != nil {
 		return 0, err
 	}
-	return Form{text, g.options.MaxLength, p}.round(64), nil
+	return Form{text: text, maxLength: g.options.MaxLength, parts: p}.round(64), nil
 }
 
 // ParseFloat32 reads a number, or a hexadecimal floating constant, to the nearest float32, ties to

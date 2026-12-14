@@ -563,7 +563,7 @@ func TestDecimalFromText(t *testing.T) {
 }
 
 func TestWhatCannotBeCompared(t *testing.T) {
-	for _, value := range []any{number.Grammar{}, number.Parser{}, number.Decimal{}} {
+	for _, value := range []any{number.Grammar{}, number.Parser{}, number.Form{}, number.Decimal{}} {
 		if reflect.TypeOf(value).Comparable() {
 			t.Errorf("a %T can be compared", value)
 		}

@@ -137,8 +137,8 @@ Each is easy to break silently; the test that holds it is named.
   of it breaks them.
 - **A `Decimal` is read from text by RFC 8259's form alone**, whatever calls it
   (`TestDecimalFromText`).
-- **`Grammar`, `Parser` and `Decimal` cannot be compared with `==`**, since two that behave alike
-  may differ in their fields (`TestWhatCannotBeCompared`).
+- **`Grammar`, `Parser`, `Form` and `Decimal` cannot be compared with `==`**, since two that behave
+  alike may differ in their fields (`TestWhatCannotBeCompared`).
 - **No error and no value holds the text**, so an error is safe to log, a value keeps no document
   alive, and a caller's `string(b)` of a short number allocates nothing
   (`TestReadsOfBytesAllocateNothing`,

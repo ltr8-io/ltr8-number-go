@@ -27,6 +27,7 @@ const (
 // Its values are those that a [Parser] of no option reads from the text: they refuse what it
 // refuses. The zero Form is that of an empty text, and has no value.
 type Form struct {
+	_         [0]func() // Two of one text may differ: each has the MaxLength of its grammar.
 	text      string
 	maxLength int // As the grammar that read it has it.
 	parts     parts
