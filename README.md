@@ -38,7 +38,7 @@ price, err := parser.ParseDecimal("1.50") // exact: 150, and a power of ten of -
 fmt.Println(price, price.Unscaled(), price.Exponent(), err)
 ```
 
-Nothing is lost silently: a read refuses what its type does not hold, and only a `float64` is
+A parser loses nothing silently: it refuses what the type does not hold, and only a `float64` is
 rounded.
 
 A grammar says which texts are numbers, and a parser which values are admitted:
@@ -104,9 +104,15 @@ option reads: `Int64`, `BigInt`, `Float64` and `Decimal`.
 
 Beside `Parse`, a grammar reads forms that no `number` is, whatever its switches: `ParseHexFloat`,
 `ParseRational`, whose `Rat` is a `*big.Rat`, and `ParseComplex`, which gives the parts as written
-and no value. `ParseFloat32` gives the nearest `float32`, rounded once from the exact value. `Valid`
-answers whether a text is a number. `FormatFloat64` writes a `float64` so that it reads back the
-same.
+and no value. `ParseFloat32` reads a number, or a hexadecimal float, to the nearest `float32`,
+rounded once from the exact value.
+
+**`ParseFloat32` and `ParseHexFloat` refuse no value for its range.** One too large is an infinity,
+with no error, and one too small a zero: `ParseFloat32` answers `+Inf` to `1e40`, and 16777216, the
+nearest, to `16777217`. The `ParseFloat64` of a parser refuses `1e999`.
+
+`Valid` answers whether a text is a number. `FormatFloat64` writes a `float64` so that it reads back
+the same.
 
 ### Bytes, and a number within a larger text
 
@@ -153,6 +159,10 @@ It is written to JSON as a number, as a `*big.Int` is, and not as a string. It i
 under a `MaxLength` of 1,024, since `encoding/json` has no place for an option. A field that takes
 untrusted text under a lower limit is a `json.Number`, which a `Parser` then reads.
 
+Not every `Decimal` that is written reads back, since none of more than 1,024 digits written out is
+read. A program may make `1e1024`, which is written so and refused. A hexadecimal integer of some
+850 digits or more is read, and written as a decimal of more than 1,024.
+
 ## What it refuses
 
 A read that refuses gives one of two errors, which `errors.AsType` or `errors.As` finds:
@@ -195,7 +205,7 @@ An exponent makes a long value of a short text. `1e-127` has 128 digits written 
 `float64`, a `float32` and an integer in base 16, 8 or 2 are held to the length of the text alone.
 
 Both limits are this library's and no standard's. Every integer of 256 bits fits the default, in
-decimal or hexadecimal, separators and all. A grammar takes a longer text, up to 1,024:
+decimal or hexadecimal, with the usual separators. A grammar takes a longer text, up to 1,024:
 
 ```go
 digits := strings.Repeat("9", 617) // as many as an integer of 2,048 bits

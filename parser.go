@@ -32,8 +32,7 @@ type ParserOptions struct {
 // admits every value. A Parser never changes, and may be used by many goroutines at once.
 //
 // A text is refused as [Grammar.Parse] refuses it, then for a value its type does not hold, and then
-// for a bound: the lower, the upper, then the step. Nothing is lost silently: only
-// [Parser.ParseFloat64] rounds.
+// for a bound: the lower, the upper, then the step. Only [Parser.ParseFloat64] rounds.
 type Parser struct {
 	grammar               Grammar
 	allowIntegralDecimals bool

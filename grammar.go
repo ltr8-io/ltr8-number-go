@@ -41,7 +41,10 @@ type GrammarOptions struct {
 // [*ConstraintError], before it reads any of it. A text that is not of the form asked for is a
 // [*ParseError], whose index is the end of the longest part of the text that some text of the form
 // begins with.
-type Grammar struct{ options GrammarOptions }
+type Grammar struct {
+	_       [0]func() // Two that behave alike may differ: a MaxLength of 128 is one not set.
+	options GrammarOptions
+}
 
 // NewGrammar makes a grammar. It refuses a length below zero, a MaxLength above [MaxLengthLimit],
 // and a MinLength above the MaxLength, set or by default.
@@ -56,7 +59,7 @@ func NewGrammar(options GrammarOptions) (Grammar, error) {
 		return Grammar{}, fmt.Errorf("number: MinLength is above MaxLength, %d",
 			orDefault(options.MaxLength))
 	}
-	return Grammar{options}, nil
+	return Grammar{options: options}, nil
 }
 
 func orDefault(maxLength int) int {

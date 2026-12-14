@@ -50,10 +50,11 @@ func BenchmarkRead(b *testing.B) {
 	run("decimal/step-digits", digits, func(text string) error { _, err := stepped.ParseDecimal(text); return err })
 	run("form/1024", digits, func(text string) error { _, err := long().Parse(text); return err })
 	b.Run("bounds", func(b *testing.B) {
+		most := must(step.BigInt())
 		options := number.ParserOptions{
-			Min:        new(number.NewDecimal(1, -8192)),
-			Max:        new(number.NewDecimal(1, 8192)),
-			MultipleOf: new(must(step.Decimal())),
+			Min:        new(number.NewDecimalFromBigInt(most, -8192)),
+			Max:        new(number.NewDecimalFromBigInt(most, 8192)),
+			MultipleOf: new(number.NewDecimalFromBigInt(most, -2048)),
 		}
 		for b.Loop() {
 			must(number.NewParser(long(), options))

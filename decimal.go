@@ -86,11 +86,14 @@ func (d Decimal) Cmp(other Decimal) int {
 	return sign * cmp.Compare(strings.TrimRight(d.digits, "0"), strings.TrimRight(other.digits, "0"))
 }
 
-// String writes the decimal as RFC 8259's number, which reads back to the same unscaled value and
-// exponent: "1.50", "1e3" or "1e-9". It writes the point in place for up to five zeros after it, and
-// an exponent past that, so the text is never much longer than the digits.
+// String writes the decimal as RFC 8259's number, of the same unscaled value and exponent: "1.50",
+// "1e3" or "1e-9". It writes the point in place for up to five zeros after it, and an exponent past
+// that, so the text is never much longer than the digits.
 //
-// A zero of a power of ten above 0, which only a program makes, reads back as the plain 0.
+// A read under a MaxLength that admits it gives the same decimal back, but for a zero of a power of
+// ten above 0, which reads back as the plain 0. No MaxLength admits a text or a value of more than
+// [MaxLengthLimit], so "1e1024", and the decimal digits of the longest hexadecimal integers, are
+// written and never read back.
 func (d Decimal) String() string {
 	digits := d.digits
 	if digits == "" {
@@ -116,9 +119,9 @@ func (d Decimal) String() string {
 func (d Decimal) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
 
 // UnmarshalText reads RFC 8259's number, as a [Parser] does whose grammar sets a MaxLength of
-// [MaxLengthLimit] and no other option.
+// [MaxLengthLimit] and no other option. So it refuses what [Decimal.String] writes of a longer one.
 func (d *Decimal) UnmarshalText(text []byte) error {
-	p := Parser{grammar: Grammar{GrammarOptions{MaxLength: MaxLengthLimit}}}
+	p := Parser{grammar: Grammar{options: GrammarOptions{MaxLength: MaxLengthLimit}}}
 	value, err := p.ParseDecimal(string(text))
 	if err != nil {
 		return err

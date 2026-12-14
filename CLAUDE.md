@@ -118,7 +118,8 @@ Each is easy to break silently; the test that holds it is named.
   read but a scan (`TestLength`).
 - **No read does work in proportion to an exponent.** A value is compared, and its step judged, on
   its digits and its power of ten, and the digits are counted before a zero is written out
-  (`TestNoTextIsCostly`, `TestValuesAreHeldToTheirDigits`).
+  (`TestNoTextIsCostly`, `TestValuesAreHeldToTheirDigits`). An exponent is capped only far past
+  every bound and its digits (`TestFarExponentsUnderABound`).
 - **An exact value has at most `MaxLength` digits written out**, and a form holds the limit of the
   grammar that read it (`TestValuesAreHeldToTheirDigits`).
 - **No text panics**, and every read of a text agrees with the others (`FuzzRead`).
@@ -129,9 +130,15 @@ Each is easy to break silently; the test that holds it is named.
   `TestBasedIntegersAreRoundedOnce`). The NaN is the hub's, which `math.NaN` is not.
 - **A `Decimal` never changes, and no `*big.Int` is shared** with a caller, in or out
   (`TestNothingIsShared`).
-- **A `Decimal` is written to a JSON number that reads back to the same digits and power of ten**
-  (`TestDecimalJSON`, `TestDecimalsAgainstMathBig`). What it writes is seen in every caller's
-  documents, so a change of it breaks them.
+- **A `Decimal` is written to a JSON number of the same digits and power of ten**, which reads back
+  to them where it is within a read's limit of 1,024 (`TestDecimalJSON`,
+  `TestDecimalsAgainstMathBig`). One past it is written and not read back
+  (`TestNotEveryDecimalReadsBack`). What is written is seen in every caller's documents, so a change
+  of it breaks them.
+- **A `Decimal` is read from text by RFC 8259's form alone**, whatever calls it
+  (`TestDecimalFromText`).
+- **`Grammar`, `Parser` and `Decimal` cannot be compared with `==`**, since two that behave alike
+  may differ in their fields (`TestWhatCannotBeCompared`).
 - **No error and no value holds the text**, so an error is safe to log, a value keeps no document
   alive, and a caller's `string(b)` of a short number allocates nothing
   (`TestReadsOfBytesAllocateNothing`,

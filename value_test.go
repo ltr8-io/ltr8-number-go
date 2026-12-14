@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/big"
 	"math/rand/v2"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -288,6 +289,33 @@ func TestBoundsAgainstMathBig(t *testing.T) {
 	}
 }
 
+// A float64 of 0 is judged by the value the text writes, however far below the least float64. The
+// least bound is 1e-8192, and the digits of a text stand up to 1,023 places above its exponent.
+func TestFarExponentsUnderABound(t *testing.T) {
+	long := "1" + strings.Repeat("0", 1014)
+	for _, c := range []struct {
+		text     string
+		below    int32
+		admitted bool
+	}{
+		{"1e-5000", -4500, true},
+		{"1e-4500", -4500, false},
+		{"1e-4000", -4500, false},
+		{"1e-8193", -8192, true},
+		{"1e-8192", -8192, false},
+		{long + "e-9207", -8192, true},
+		{long + "e-9206", -8192, false},
+	} {
+		options := number.ParserOptions{ExclusiveMax: new(number.NewDecimal(1, c.below))}
+		parser := must(number.NewParser(grammarOf(0, 1024), options))
+		value, err := parser.ParseFloat64(c.text)
+		refusal, refused := errors.AsType[*number.ConstraintError](err)
+		if value != 0 || refused == c.admitted || refused && refusal.Constraint != number.ConstraintExclusiveMax {
+			t.Errorf("%.8s…, %d bytes, below 1e%d: got %v, %v", c.text, len(c.text), c.below, value, err)
+		}
+	}
+}
+
 // What is beside a refusal is the zero value, and never the value refused.
 func TestNoValueIsBesideARefusal(t *testing.T) {
 	parser := must(number.NewParser(number.Grammar{}, number.ParserOptions{Max: new(number.NewDecimal(4, 0))}))
@@ -488,6 +516,57 @@ func TestDecimalJSON(t *testing.T) {
 	keys, err := json.Marshal(map[string]number.Decimal{"a": {}})
 	if err != nil || string(keys) != `{"a":0}` {
 		t.Errorf("got %s, %v", keys, err)
+	}
+}
+
+// A read holds 1,024 digits at most, and a write none.
+func TestNotEveryDecimalReadsBack(t *testing.T) {
+	hexadecimal := must(number.NewParser(grammarOf(allSwitches, 1024), number.ParserOptions{}))
+	long := must(hexadecimal.ParseDecimal("0x" + strings.Repeat("f", 900)))
+	if len(long.String()) != 1084 {
+		t.Errorf("900 hexadecimal digits are written in %d", len(long.String()))
+	}
+	for _, c := range []struct {
+		decimal number.Decimal
+		digits  bool
+	}{
+		{number.NewDecimal(1, 1024), true},
+		{number.NewDecimal(1, -1024), true},
+		{long, false},
+	} {
+		var again number.Decimal
+		err := json.Unmarshal(must(json.Marshal(c.decimal)), &again)
+		want := number.ConstraintError{Constraint: number.ConstraintMaxLength, Limit: 1024, Digits: c.digits}
+		if refusal, ok := errors.AsType[*number.ConstraintError](err); !ok || *refusal != want {
+			t.Errorf("%.20s: got %v, want %v", c.decimal, err, &want)
+		}
+	}
+}
+
+// Packages such as encoding/xml and flag give UnmarshalText a text that no JSON parser has read.
+func TestDecimalFromText(t *testing.T) {
+	var d number.Decimal
+	if err := d.UnmarshalText([]byte("-1.50")); err != nil || d.String() != "-1.50" {
+		t.Errorf("got %v, %v", d, err)
+	}
+	for text, index := range map[string]int{
+		"+5": 0, ".5": 0, "1_0": 1, "0x1": 1, ".nan": 0, " 5": 0, "5 ": 1, "null": 0,
+	} {
+		refusal, ok := errors.AsType[*number.ParseError](d.UnmarshalText([]byte(text)))
+		if !ok || *refusal != (number.ParseError{Reason: number.ReasonCharacter, Index: index}) {
+			t.Errorf("%q: got %v, want %s at %d", text, refusal, number.ReasonCharacter, index)
+		}
+		if d.String() != "-1.50" {
+			t.Errorf("%q changed the decimal to %v", text, d)
+		}
+	}
+}
+
+func TestWhatCannotBeCompared(t *testing.T) {
+	for _, value := range []any{number.Grammar{}, number.Parser{}, number.Decimal{}} {
+		if reflect.TypeOf(value).Comparable() {
+			t.Errorf("a %T can be compared", value)
+		}
 	}
 }
 
