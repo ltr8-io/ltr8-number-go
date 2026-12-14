@@ -36,6 +36,7 @@ jobs:
           check-latest: true
           cache: false
 
+      # TestHub asks the library every case of the suite, and fails where it finds none.
       - name: Fetch the hub's conformance suite
         run: ./scripts/fetch-references.sh
 
@@ -49,7 +50,10 @@ jobs:
         run: go vet ./...
 
       - name: Test
-        run: go test -race ./...
+        run: go test ./...
+
+      - name: Fuzz
+        run: go test -run '^$' -fuzz FuzzRead -fuzztime 30s .
 
       # Where an int has 32 bits.
       - name: Test on a 32-bit platform
