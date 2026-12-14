@@ -59,8 +59,8 @@ var formats = map[string]suiteFormat{
 // The cases of the suite at the commit that scripts/fetch-references.sh pins. A moved pin changes
 // them, and shows here what it brings.
 var wantCases = map[string]int{
-	"number": 1663, "scan": 292, "rational": 232, "complex": 387, "int64": 726, "integer": 758,
-	"decimal": 795, "binary64": 858, "binary32": 741, "hex-float": 699, "hex-float32": 679,
+	"number": 1665, "scan": 292, "rational": 234, "complex": 389, "int64": 728, "integer": 760,
+	"decimal": 797, "binary64": 860, "binary32": 743, "hex-float": 701, "hex-float32": 679,
 	"binary64-text": 3,
 }
 
@@ -111,8 +111,8 @@ func TestHub(t *testing.T) {
 	if !maps.Equal(counts, wantCases) {
 		t.Errorf("the cases by format:\n got %v\nwant %v", counts, wantCases)
 	}
-	if len(cases) != 7833 {
-		t.Errorf("%d cases, want 7833", len(cases))
+	if len(cases) != 7851 {
+		t.Errorf("%d cases, want 7851", len(cases))
 	}
 	if zeros != wantZeroMaxLength {
 		t.Errorf("%d cases of a max_length of 0, want %d", zeros, wantZeroMaxLength)
