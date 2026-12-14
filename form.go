@@ -17,7 +17,7 @@ const (
 	KindNaN          Kind = "nan"           // ".nan"
 	KindInfinity     Kind = "infinity"      // ".inf" or ".infinity"
 
-	// What ParseFloat32 and ParseHexFloat read beside a number. No Form that a caller has is one.
+	// What ParseHexFloat and ParseHexFloat32 read. No Form that a caller has is one.
 	kindHexFloat Kind = "hex-float"
 )
 
@@ -78,16 +78,13 @@ func (f Form) Int64() (int64, error) { return f.int64(false) }
 // BigInt is the value of an integer, as [Parser.ParseBigInt] reads it.
 func (f Form) BigInt() (*big.Int, error) { return f.bigInt(false) }
 
-// Float64 is the nearest float64, as [Parser.ParseFloat64] reads it.
+// Float64 is the nearest float64, as [Parser.ParseFloat64] reads it: an infinity where the number
+// is past the greatest.
 func (f Form) Float64() (float64, error) {
 	if f.parts.kind == "" {
 		return 0, &ParseError{ReasonEnd, 0}
 	}
-	value := f.round(64)
-	if math.IsInf(value, 0) && f.parts.kind != KindInfinity {
-		return 0, &ParseError{ReasonRange, 0}
-	}
-	return value, nil
+	return f.round(64), nil
 }
 
 // Decimal is the exact value, as [Parser.ParseDecimal] reads it.
@@ -227,7 +224,6 @@ func (f Form) round(bits int) float64 {
 }
 
 // The exact value of an integer, a based integer or a float. Its digits may share the text's memory.
-// An exponent too long for an int64 is taken for one that is past every limit.
 func (f Form) exact() Decimal {
 	d := Decimal{negative: f.Sign() == "-"}
 	switch digits := withoutSeparators(f.Digits()); f.parts.kind {
@@ -236,11 +232,7 @@ func (f Form) exact() Decimal {
 	case KindFloat:
 		fraction := withoutSeparators(f.Fraction())
 		d.digits = digits + fraction
-		d.exponent = farExponent(withoutSeparators(f.Exponent()))
-		if f.ExponentSign() == "-" {
-			d.exponent = -d.exponent
-		}
-		d.exponent -= int64(len(fraction))
+		d.exponent = f.farExponent() - int64(len(fraction))
 	default:
 		d.digits = digits
 	}
@@ -252,10 +244,15 @@ func (f Form) exact() Decimal {
 	return d
 }
 
-func farExponent(digits string) int64 {
+// The exponent as written. One too long for an int64 is taken for one that is past every limit.
+func (f Form) farExponent() int64 {
+	digits := withoutSeparators(f.Exponent())
 	var value int64
 	for i := range len(digits) {
 		value = min(value*10+int64(digits[i]-'0'), 1<<40)
+	}
+	if f.ExponentSign() == "-" {
+		return -value
 	}
 	return value
 }

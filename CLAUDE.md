@@ -5,7 +5,8 @@ A Go package, `number`, that reads a number's text in full and gives its exact v
 
 `grammar.go` holds the options of a grammar and its reads, `scanner.go` the rules, a method each,
 and `form.go` what they read and its values. `parser.go` holds the typed reads, the bounds and the
-step, `decimal.go` the exact decimal, and `errors.go` the refusals.
+step, `decimal.go` the exact decimal, `binary.go` the exact value of a hexadecimal float, and
+`errors.go` the refusals.
 
 `README.md` is the account a consumer reads.
 
@@ -104,12 +105,13 @@ is made here before that word, and nothing asks the proxy or pkg.go.dev for this
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes** (`TestHub`). The port declares no capability
-  lacking: a Go string holds any bytes, so a lone surrogate is the three bytes that UTF-8 would give
-  it. The counts are asserted, so a change of the pin changes them. `suite_test.go` reads a hub's
-  suite and knows nothing of numbers, so that another port copies it.
+- **Every case of the hub's suite runs and passes** (`TestHub`), but the seven of a lone surrogate.
+  The port declares that it lacks `lone_surrogates`: its text is bytes, and a lone surrogate has
+  none. The three that look like one are no UTF-8, and are refused as any such are
+  (`TestBytesThatAreNoUTF8`). The counts are asserted, so a change of the pin changes them.
+  `suite_test.go` reads a hub's suite and knows nothing of numbers, so that another port copies it.
 - **A `MaxLength` of 0 is one not set**, where the hub's suite refuses it. That is the port's one
-  difference, in the hub's `docs/differences.md`, and ten cases are held to the hub's rule for it
+  difference, in the hub's `docs/differences.md`, and eleven cases are held to the hub's rule for it
   (`TestHub`).
 - **The scanner is the hub's ABNF, a method a rule, and takes a byte only where some text has it
   there.** Where it stops is then a refusal's index. `TestShortTexts` and
@@ -119,15 +121,20 @@ Each is easy to break silently; the test that holds it is named.
 - **No read does work in proportion to an exponent.** A value is compared, and its step judged, on
   its digits and its power of ten, and the digits are counted before a zero is written out
   (`TestNoTextIsCostly`, `TestValuesAreHeldToTheirDigits`). An exponent is capped only far past
-  every bound and its digits (`TestFarExponentsUnderABound`).
+  every bound and its digits (`TestFarExponentsUnderABound`). A hexadecimal float is judged in
+  powers of two, and is never made a `Decimal` (`TestFarBinaryExponentsUnderABound`).
 - **An exact value has at most `MaxLength` digits written out**, and a form holds the limit of the
   grammar that read it (`TestValuesAreHeldToTheirDigits`).
 - **No text panics**, and every read of a text agrees with the others (`FuzzRead`).
-- **A bound and a step judge the exact value of the text**, never the `float64` it rounds to
-  (`TestHub`, `TestBoundsAgainstMathBig`).
+- **A bound and a step judge the exact value of the text**, never the float it rounds to (`TestHub`,
+  `TestBoundsAgainstMathBig`, `TestHexFloatsUnderABoundAgainstMathBig`).
 - **A read rounds once**, to a `float64` or a `float32`. `strconv` rounds a decimal and a
   hexadecimal float, and `math/big` an integer of a base (`TestFloatsAgainstTheStandardLibrary`,
-  `TestBasedIntegersAreRoundedOnce`). The NaN is the hub's, which `math.NaN` is not.
+  `TestHexFloatsAgainstMathBig`, `TestBasedIntegersAreRoundedOnce`). The NaN is the hub's, which
+  `math.NaN` is not.
+- **A float past the greatest is an infinity, and only `RefuseOverflow` refuses it** (`TestHub`,
+  `TestFloatsAgainstTheStandardLibrary`). A form has no options, so its `Float64` never does, and no
+  case of the hub asks that (`TestAFormPastTheGreatestFloat`).
 - **A `Decimal` never changes, and no `*big.Int` is shared** with a caller, in or out
   (`TestNothingIsShared`).
 - **A `Decimal` is written to a JSON number of the same digits and power of ten**, which reads back

@@ -45,11 +45,12 @@ var formats = map[string]suiteFormat{
 	"scan":          grammarFormat(),
 	"rational":      grammarFormat(lengthOptions...),
 	"complex":       grammarFormat(lengthOptions...),
-	"hex-float":     grammarFormat(lengthOptions...),
-	"binary32":      grammarFormat(lengthOptions...),
 	"int64":         parserFormat([]string{"allow_integral_decimals"}, "SPECIAL_VALUE", "DECIMAL", "RANGE"),
 	"integer":       parserFormat([]string{"allow_integral_decimals"}, "SPECIAL_VALUE", "DECIMAL"),
-	"binary64":      parserFormat(nil, "RANGE"),
+	"binary64":      parserFormat([]string{"refuse_overflow"}, "RANGE"),
+	"binary32":      parserFormat([]string{"refuse_overflow"}, "RANGE"),
+	"hex-float":     parserFormat([]string{"refuse_overflow"}, "RANGE"),
+	"hex-float32":   parserFormat([]string{"refuse_overflow"}, "RANGE"),
 	"decimal":       parserFormat(nil, "SPECIAL_VALUE"),
 	"binary64-text": {},
 }
@@ -57,13 +58,19 @@ var formats = map[string]suiteFormat{
 // The cases of the suite at the commit that scripts/fetch-references.sh pins. A moved pin changes
 // them, and shows here what it brings.
 var wantCases = map[string]int{
-	"number": 1449, "scan": 101, "rational": 150, "complex": 195, "hex-float": 166, "binary32": 197,
-	"int64": 538, "integer": 560, "binary64": 488, "decimal": 611, "binary64-text": 3,
+	"number": 1449, "scan": 101, "rational": 150, "complex": 195, "int64": 538, "integer": 560,
+	"decimal": 611, "binary64": 658, "binary32": 557, "hex-float": 445, "hex-float32": 425,
+	"binary64-text": 3,
 }
 
 // The cases that docs/differences.md of the hub answers otherwise for this port: those of a
 // max_length of 0, which here is one not set.
-const wantZeroMaxLength = 10
+const wantZeroMaxLength = 11
+
+// The cases that this port skips, for lone_surrogates, the one capability it declares that it lacks:
+// its text is bytes, and a lone surrogate has none. TestBytesThatAreNoUTF8 asks for the three that
+// look like one.
+const wantLoneSurrogates = 7
 
 func TestHub(t *testing.T) {
 	hub := hubDirectory(t, "ltr8-number", "LTR8_HUB_NUMBER")
@@ -74,13 +81,20 @@ func TestHub(t *testing.T) {
 	if !bytes.Contains(differences, []byte("**The Go port reads a `max_length` of 0 as one not set**")) {
 		t.Error("the hub no longer lists this port's difference, a max_length of 0")
 	}
+	if !bytes.Contains(differences, []byte("\n| Go | `lone_surrogates`: ")) {
+		t.Error("the hub no longer lists what this port declares that it lacks, lone_surrogates")
+	}
 	cases, err := readSuite(hub, formats)
 	if err != nil {
 		t.Errorf("the suite is at fault:\n%v", err)
 	}
-	ran, zeros, failed := map[string]int{}, 0, 0
+	counts, zeros, skipped, failed := map[string]int{}, 0, 0, 0
 	for _, c := range cases {
-		ran[c.format]++
+		counts[c.format]++
+		if c.loneSurrogate {
+			skipped++
+			continue
+		}
 		var err error
 		if c.refusesOption && string(c.options["max_length"]) == "0" {
 			zeros++
@@ -93,16 +107,20 @@ func TestHub(t *testing.T) {
 			t.Errorf("%s: %v", c.id, err)
 		}
 	}
-	if !maps.Equal(ran, wantCases) {
-		t.Errorf("the cases that ran, by format:\n got %v\nwant %v", ran, wantCases)
+	if !maps.Equal(counts, wantCases) {
+		t.Errorf("the cases by format:\n got %v\nwant %v", counts, wantCases)
 	}
-	if len(cases) != 4458 {
-		t.Errorf("%d cases ran, want 4458", len(cases))
+	if len(cases) != 5692 {
+		t.Errorf("%d cases, want 5692", len(cases))
 	}
 	if zeros != wantZeroMaxLength {
 		t.Errorf("%d cases of a max_length of 0, want %d", zeros, wantZeroMaxLength)
 	}
-	t.Logf("%d cases ran, %d passed, none was skipped", len(cases), len(cases)-failed)
+	if skipped != wantLoneSurrogates {
+		t.Errorf("%d cases of a lone surrogate, want %d", skipped, wantLoneSurrogates)
+	}
+	ran := len(cases) - skipped
+	t.Logf("%d cases ran, %d passed, and %d were skipped for lone_surrogates", ran, ran-failed, skipped)
 }
 
 // An answer is what a read gives, in the suite's shapes: a value, as its members or under "" alone,
@@ -154,7 +172,7 @@ func ask(c suiteCase) error {
 // read asks a case of every read there is for its format.
 func read(c suiteCase, grammar number.Grammar, parser number.Parser) []answer {
 	// The values of a form are those of a parser with no option.
-	plain := !slices.ContainsFunc(append(boundOptions, "allow_integral_decimals"), func(name string) bool {
+	plain := !slices.ContainsFunc(append(boundOptions, "allow_integral_decimals", "refuse_overflow"), func(name string) bool {
 		_, ok := c.options[name]
 		return ok
 	})
@@ -180,12 +198,6 @@ func read(c suiteCase, grammar number.Grammar, parser number.Parser) []answer {
 		answers = append(answers, answer{"ParseComplex", written(map[string]string{
 			"real_sign": f.RealSign(), "real": f.Real(),
 			"imaginary_sign": f.ImaginarySign(), "imaginary": f.Imaginary()}), err})
-	case "hex-float":
-		v, err := grammar.ParseHexFloat(c.text)
-		answers = append(answers, scalar("ParseHexFloat", bits64(v), err))
-	case "binary32":
-		v, err := grammar.ParseFloat32(c.text)
-		answers = append(answers, scalar("ParseFloat32", fmt.Sprintf("%08x", math.Float32bits(v)), err))
 	case "int64":
 		v, err := parser.ParseInt64(c.text)
 		answers = append(answers, scalar("ParseInt64", strconv.FormatInt(v, 10), err))
@@ -207,6 +219,15 @@ func read(c suiteCase, grammar number.Grammar, parser number.Parser) []answer {
 			v, err := form.Float64()
 			answers = append(answers, scalar("Form.Float64", bits64(v), err))
 		}
+	case "binary32":
+		v, err := parser.ParseFloat32(c.text)
+		answers = append(answers, scalar("ParseFloat32", bits32(v), err))
+	case "hex-float":
+		v, err := parser.ParseHexFloat(c.text)
+		answers = append(answers, scalar("ParseHexFloat", bits64(v), err))
+	case "hex-float32":
+		v, err := parser.ParseHexFloat32(c.text)
+		answers = append(answers, scalar("ParseHexFloat32", bits32(v), err))
 	case "decimal":
 		v, err := parser.ParseDecimal(c.text)
 		answers = append(answers, answer{"ParseDecimal", decimalMembers(v), err})
@@ -316,6 +337,8 @@ func optionsOf(c suiteCase) (caseOptions, error) {
 			target = &o.grammar.MinLength
 		case "allow_integral_decimals":
 			target = &o.parser.AllowIntegralDecimals
+		case "refuse_overflow":
+			target = &o.parser.RefuseOverflow
 		default:
 			var text string
 			if err := json.Unmarshal(raw, &text); err != nil {
@@ -435,6 +458,7 @@ func decimalMembers(d number.Decimal) map[string]string {
 }
 
 func bits64(v float64) string { return fmt.Sprintf("%016x", math.Float64bits(v)) }
+func bits32(v float32) string { return fmt.Sprintf("%08x", math.Float32bits(v)) }
 
 // goName is an option's name as Go spells it: MaxLength of max_length.
 func goName(name string) string {

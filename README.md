@@ -38,8 +38,8 @@ price, err := parser.ParseDecimal("1.50") // exact: 150, and a power of ten of -
 fmt.Println(price, price.Unscaled(), price.Exponent(), err)
 ```
 
-A parser loses nothing silently: it refuses what the type does not hold, and only a `float64` is
-rounded.
+An integer and a decimal are exact, and a parser refuses what the type does not hold. A float is the
+nearest there is, and may be an infinity (A float).
 
 A grammar says which texts are numbers, and a parser which values are admitted:
 
@@ -76,14 +76,60 @@ fmt.Println(cents.ParseFloat64("-1"))
 | Field of `ParserOptions` | Admits |
 |---|---|
 | `AllowIntegralDecimals` | `1.0` and `1e3` where an integer is asked for |
+| `RefuseOverflow` | to a float, only a number whose nearest float is finite (A float) |
 | `Min` or `ExclusiveMin`, `Max` or `ExclusiveMax` | values within the bounds |
 | `MultipleOf` | whole multiples of it |
 
-A bound and a step judge the exact value the text writes, never the `float64` it rounds to. A bound
-is a pointer, so that a bound of 0 is one that is set. Options that admit nothing, such as a `Min`
-above the `Max`, are refused when the parser is made.
+A bound and a step judge the exact value the text writes, never the float it rounds to. So a `Max`
+past the greatest float still admits an infinity: under a `Max` of `1e400`, `1e350` is read as one.
+A bound is a pointer, so that a bound of 0 is one that is set. Options that admit nothing, such as a
+`Min` above the `Max`, are refused when the parser is made.
 
 A `Grammar` and a `Parser` never change, and many goroutines may use one at once.
+
+### A float
+
+| Read | Of | To |
+|---|---|---|
+| `ParseFloat64` | a number of the grammar | the nearest `float64` |
+| `ParseFloat32` | a number of the grammar | the nearest `float32` |
+| `ParseHexFloat` | a hexadecimal float, `0x1.8p3` | the nearest `float64` |
+| `ParseHexFloat32` | a hexadecimal float | the nearest `float32` |
+
+Each rounds once from the exact value, ties to even: `ParseFloat32` reads `16777217` as 16777216.
+
+**The nearest float may be an infinity or a zero, and neither is an error.** `1e999` is `+Inf` to a
+`float64`, as `1e40` is to a `float32`, where `strconv.ParseFloat` gives an error beside it. With
+`RefuseOverflow`, a finite number that rounds to an infinity is refused. `.inf` is not, where the
+grammar admits it, and no text is refused for rounding to a zero:
+
+```go
+fmt.Println(number.Parser{}.ParseFloat64("1e999"))
+
+finite, err := number.NewParser(number.Grammar{}, number.ParserOptions{RefuseOverflow: true})
+if err != nil {
+	panic(err)
+}
+fmt.Println(finite.ParseFloat64("1e999"))
+fmt.Println(finite.ParseFloat64("1e-400"))
+// Output:
+// +Inf <nil>
+// 0 number: value out of range
+// 0 <nil>
+```
+
+A hexadecimal float is no `number` under any switch, so only the last two reads take one. They need
+no `AllowRadixPrefixes`.
+
+The library reads to a binary64 and to a binary32, and to no other format of IEEE 754. A binary128
+and a binary256, `float128` and `float256`, are not supported. That is a decision on what the
+library is for. Both are rare in data interchange, and call for handling of the caller's own. None
+of the languages that the library is written in, or is next to be, has a stable built-in type for
+either: Java, TypeScript, Rust, Go and Python.
+
+In place of them, the form of a number holds its text whole, whatever its exponent. Its exact
+decimal does not cover the range: it has at most 1,024 digits written out, where a binary128 goes to
+about 1.19e4932.
 
 ### The form of a number
 
@@ -100,16 +146,12 @@ case number.KindFloat:
 ```
 
 A form shares its text's memory, and a value does not. A form gives the values that a parser of no
-option reads: `Int64`, `BigInt`, `Float64` and `Decimal`.
+option reads: `Int64`, `BigInt`, `Float64` and `Decimal`. So `Float64` is an infinity for a number
+past the greatest, whatever parser the caller has.
 
-Beside `Parse`, a grammar reads forms that no `number` is, whatever its switches: `ParseHexFloat`,
+Beside `Parse`, a grammar reads two forms that no `number` is, whatever its switches:
 `ParseRational`, whose `Rat` is a `*big.Rat`, and `ParseComplex`, which gives the parts as written
-and no value. `ParseFloat32` reads a number, or a hexadecimal float, to the nearest `float32`,
-rounded once from the exact value.
-
-**`ParseFloat32` and `ParseHexFloat` refuse no value for its range.** One too large is an infinity,
-with no error, and one too small a zero: `ParseFloat32` answers `+Inf` to `1e40`, and 16777216, the
-nearest, to `16777217`. The `ParseFloat64` of a parser refuses `1e999`.
+and no value.
 
 `Valid` answers whether a text is a number. `FormatFloat64` writes a `float64` so that it reads back
 the same.
@@ -178,7 +220,7 @@ A read that refuses gives one of two errors, which `errors.AsType` or `errors.As
 | `ReasonEnd` | the text ends before its form is complete: `-`, `1.`, `0x` |
 | `ReasonDecimal` | a decimal read to an integer |
 | `ReasonSpecialValue` | `.nan` or an infinity read to a type that has none |
-| `ReasonRange` | a value the type does not hold |
+| `ReasonRange` | a value an `int64` does not hold, or, with `RefuseOverflow`, one that rounds to an infinity |
 
 A grammar refuses with the first two only. A later version may add a reason. An error holds nothing
 of the text, so it is safe to log. No text panics.
