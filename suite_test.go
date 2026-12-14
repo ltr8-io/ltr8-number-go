@@ -27,6 +27,7 @@ type suiteFormat struct {
 	reasons     []string
 	constraints []string // Those of an option or a rule.
 	defaults    []string // Of the constraints, those that hold where the case does not set them.
+	writes      bool     // Whether an accepted text states what its value is written as.
 }
 
 type suiteCase struct {
@@ -216,6 +217,9 @@ func readCase(raw json.RawMessage, family string, formats map[string]suiteFormat
 	if has("value") && (has("accepted") || !has("refused") && !has("written")) ||
 		!has("value") && count("refused", "accepted") != 1 {
 		return c, errors.New("the keys of no case")
+	}
+	if has("accepted") && has("written") != format.writes {
+		return c, errors.New("an accepted text with a written that its format does not write, or without one that it does")
 	}
 
 	var points []rune
