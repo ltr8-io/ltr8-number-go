@@ -47,7 +47,7 @@ test -z "$(gofmt -l .)"
 go mod tidy -diff
 go vet ./...
 go test ./...
-go test -run '^$' -fuzz FuzzRead -fuzztime 30s .
+go test -run '^$' -fuzz FuzzRead -fuzztime 30s -fuzzminimizetime 10x .
 GOARCH=386 go test ./...           # where an int has 32 bits; it runs on x86 alone
 ```
 

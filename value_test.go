@@ -388,10 +388,13 @@ func TestZeroValues(t *testing.T) {
 		t.Errorf("the zero Decimal: %v", d)
 	}
 	var form number.Form
-	_, asInt := form.Int64()
-	_, asBig := form.BigInt()
-	_, asFloat := form.Float64()
+	i, asInt := form.Int64()
+	b, asBig := form.BigInt()
+	v, asFloat := form.Float64()
 	_, asDecimal := form.Decimal()
+	if i != 0 || b != nil || v != 0 {
+		t.Errorf("the zero Form has a value: %d, %v, %v", i, b, v)
+	}
 	for _, err := range []error{asInt, asBig, asFloat, asDecimal} {
 		refusal, ok := errors.AsType[*number.ParseError](err)
 		if !ok || *refusal != (number.ParseError{Reason: number.ReasonEnd}) {
