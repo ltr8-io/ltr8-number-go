@@ -212,10 +212,7 @@ func (p Parser) check(f Form) error {
 	}
 	// A NaN breaks every bound, an infinity the one on its side, and neither is a multiple.
 	isNaN, isInfinite := f.Kind() == KindNaN, f.Kind() == KindInfinity
-	var value Decimal
-	if !isNaN && !isInfinite {
-		value = f.exact()
-	}
+	value := f.exact() // Of no account for those two.
 	order := func(b *bound) int {
 		switch {
 		case !isInfinite:

@@ -74,11 +74,11 @@ func (d Decimal) Sign() int {
 // Cmp is -1, 0 or 1, as d is below, equal to or above other. It takes no longer for a great exponent.
 func (d Decimal) Cmp(other Decimal) int {
 	sign := d.Sign()
-	if order := cmp.Compare(sign, other.Sign()); order != 0 || sign == 0 {
+	if order := cmp.Compare(sign, other.Sign()); order != 0 {
 		return order
 	}
 	// Where the digits open at the same power of ten, the first that differs decides, and the zeros
-	// after the last say nothing.
+	// after the last say nothing. Two zeros are equal whatever their digits, since the sign is 0.
 	top, otherTop := int64(len(d.digits))+d.exponent, int64(len(other.digits))+other.exponent
 	if order := cmp.Compare(top, otherTop); order != 0 {
 		return sign * order

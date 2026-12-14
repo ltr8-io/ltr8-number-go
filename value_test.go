@@ -288,6 +288,23 @@ func TestBoundsAgainstMathBig(t *testing.T) {
 	}
 }
 
+// What is beside a refusal is the zero value, and never the value refused.
+func TestNoValueIsBesideARefusal(t *testing.T) {
+	parser := must(number.NewParser(number.Grammar{}, number.ParserOptions{Max: new(number.NewDecimal(4, 0))}))
+	i, intErr := parser.ParseInt64("5")
+	b, bigErr := parser.ParseBigInt("5")
+	v, floatErr := parser.ParseFloat64("5")
+	d, decimalErr := parser.ParseDecimal("5")
+	for _, err := range []error{intErr, bigErr, floatErr, decimalErr} {
+		if refusal, ok := errors.AsType[*number.ConstraintError](err); !ok || refusal.Constraint != number.ConstraintMax {
+			t.Errorf("got %v", err)
+		}
+	}
+	if i != 0 || b != nil || v != 0 || d.Sign() != 0 {
+		t.Errorf("got %d, %v, %v, %v", i, b, v, d)
+	}
+}
+
 // The digits of a value are counted before a zero of its exponent is written out.
 func TestValuesAreHeldToTheirDigits(t *testing.T) {
 	grammar := must(number.NewGrammar(number.GrammarOptions{MaxLength: 10}))
