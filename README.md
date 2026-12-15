@@ -222,7 +222,8 @@ A read that refuses gives one of two errors, which `errors.AsType` or `errors.As
 | `ReasonSpecialValue` | `.nan` or an infinity read to a type that has none |
 | `ReasonRange` | a value an `int64` does not hold, or, with `RefuseOverflow`, one that rounds to an infinity |
 
-A grammar refuses with the first two only. A later version may add a reason. An error holds nothing
+A grammar refuses with the first two only. A minor version may add a reason or a constraint; a
+caller that matches every one keeps a default arm. An error holds nothing
 of the text, so it is safe to log. No text panics.
 
 ```go

@@ -46,7 +46,8 @@ func (e *ParseError) Error() string {
 }
 
 // A Constraint is an option that a text or its value breaks. Its text is the name of the option's
-// field in [GrammarOptions] or [ParserOptions].
+// field in [GrammarOptions] or [ParserOptions]. A minor version may add a constraint, so a switch
+// over a Constraint has a default.
 type Constraint string
 
 const (
