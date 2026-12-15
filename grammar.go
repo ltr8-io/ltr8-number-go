@@ -26,9 +26,9 @@ type GrammarOptions struct {
 	AllowRadixPrefixes bool // "0xFF", "0o17" and "0b101"
 	AllowSpecialValues bool // ".nan", ".inf" and ".infinity", and the last two signed
 
-	// MaxLength is the greatest length of a text, in code points. It is also the most digits that a text
-	// with an exponent may have when it is written out without it, where it is read to a [Decimal]
-	// or a [math/big.Int]. It is at most [MaxLengthLimit]. A 0 is not set, and means
+	// MaxLength is the greatest length of a text, in code points. It is also the most digits that a
+	// text with an exponent may have when it is written out without it, where it is read to a
+	// [Decimal] or a [math/big.Int]. It is at most [MaxLengthLimit]. A 0 is not set, and means
 	// [DefaultMaxLength].
 	MaxLength int
 
@@ -37,8 +37,8 @@ type GrammarOptions struct {
 }
 
 // A Grammar reads the text of a number to its form. Its zero value reads RFC 8259's number, JSON's,
-// of at most [DefaultMaxLength] code points. A Grammar never changes, and may be used by many goroutines
-// at once.
+// of at most [DefaultMaxLength] code points. A Grammar never changes, and may be used by many
+// goroutines at once.
 //
 // Every read but [Grammar.Scan] refuses a text whose length the grammar does not admit, with a
 // [*ConstraintError], before it reads any of it. A text that is not of the form asked for is a
@@ -87,10 +87,11 @@ func (g Grammar) scanner(text string) (scanner[string], error) {
 // do not settle it: a code point is one to four octets here, so a text of no more octets than the
 // limit is no longer than it, and one of more than four times as many is longer, unread.
 //
-// The text is cloned for the call, which is made for a text of 129 to 512 octets by default and
-// reads no more than the limit of it. ltr8-unicode-units' count is generic, and Go takes a text
-// given to one to escape, so the number's text, which a caller may have made on its stack by
-// string(b), would be moved to the heap for every read that the call is written in, made or not.
+// The call is made for a text of 129 to 512 octets by default, and reads no more than the limit of
+// it, but it is made on a copy of the whole text. ltr8-unicode-units' count is generic, and Go
+// takes a text given to one to escape (ltr8-io/ltr8-unicode-units#31), so the number's text,
+// which a caller may have made on its stack by string(b), would be moved to the heap for every read
+// that the call is written in, made or not. The copy is made only where the call is.
 func longer(text string, limit int) bool {
 	switch {
 	case len(text) <= limit:
@@ -191,8 +192,8 @@ func (g Grammar) ParseComplex(text string) (ComplexForm, error) {
 }
 
 // FormatFloat64 writes a value as a token that a grammar of every switch reads back to the same
-// value, and one of no switch where the value is finite. A NaN is ".nan", and an infinity "+.inf" or
-// "-.inf".
+// value, and one of no switch where the value is finite. A NaN is ".nan", and an infinity "+.inf"
+// or "-.inf".
 func FormatFloat64(value float64) string {
 	switch size := math.Abs(value); {
 	case math.IsNaN(value):

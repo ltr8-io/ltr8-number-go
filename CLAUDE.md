@@ -118,11 +118,12 @@ Each is easy to break silently; the test that holds it is named.
   there.** Where it stops is then a refusal's index. `TestShortTexts` and
   `TestRandomTextsAgainstTheABNF` read the ABNF a second way, as regular expressions, and ask both.
 - **A length counts code points** (`TestLengthIsCodePoints`,
-  `TestTheDefaultAndTheUpperBoundAreInCodePoints`), by ltr8-unicode-units, and each maximal subpart of ill-formed UTF-8 counts one. A text of more
-  than four times the limit in bytes is refused unread, and one of no more bytes than the limit is
-  not counted (`longer` and `shorter`, `grammar.go`). The count is asked of a clone of the text,
-  since ltr8-unicode-units' generic count makes Go move its argument to the heap, and a number
-  made by `string(b)` would otherwise allocate (`TestReadsOfBytesAllocateNothing`).
+  `TestTheDefaultAndTheUpperBoundAreInCodePoints`), by ltr8-unicode-units, and each maximal
+  subpart of ill-formed UTF-8 counts one. A text of more than four times the limit in bytes is
+  refused unread, and one of no more bytes than the limit is not counted (`longer` and `shorter`,
+  `grammar.go`). The count is asked of a clone of the whole text, since ltr8-unicode-units' generic
+  count makes Go move its argument to the heap (ltr8-io/ltr8-unicode-units#31), and a number made
+  by `string(b)` would otherwise allocate (`TestReadsOfBytesAllocateNothing`).
 - **A refusal holds nothing of the text** (`TestARefusalHoldsNothingOfTheText`): its message states
   the reason, the index and the limit, and its fields are the same.
 - **No read does work in proportion to an exponent.** A value is compared, and its step judged, on

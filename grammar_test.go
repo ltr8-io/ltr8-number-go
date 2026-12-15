@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -253,16 +254,16 @@ func TestErrorsSayWhatIsWrong(t *testing.T) {
 	float := func(text string) error { _, err := finite.ParseFloat64(text); return err }
 	decimal := func(text string) error { _, err := parser.ParseDecimal(text); return err }
 	for want, err := range map[string]error{
-		"number: unexpected character at index 1":                        read("1x"),
-		"number: unexpected end of text at index 2":                      read("1."),
-		"number: decimal where an integer is wanted, at index 2":         read("-1e3"),
-		"number: NaN or infinity where a finite number is wanted":        read(".nan"),
-		"number: value out of range":                                     float("1e999"),
-		"number: value is refused by ExclusiveMax":                       read("500"),
-		"number: text is shorter than MinLength, 1 code points":          read(""),
-		"number: text is longer than MaxLength, 128 code points":         read(strings.Repeat("1", 129)),
-		"number: value is longer than MaxLength, 128 digits written out": decimal("1e128"),
-		"number: LATER at index 7":                                       &number.ParseError{Reason: "LATER", Index: 7},
+		"number: unexpected character at index 1":                             read("1x"),
+		"number: unexpected end of text at index 2":                           read("1."),
+		"number: decimal where an integer is wanted, at index 2":              read("-1e3"),
+		"number: NaN or infinity where a finite number is wanted, at index 0": read(".nan"),
+		"number: value out of range at index 0":                               float("1e999"),
+		"number: value is refused by ExclusiveMax":                            read("500"),
+		"number: text is shorter than MinLength, 1 code points":               read(""),
+		"number: text is longer than MaxLength, 128 code points":              read(strings.Repeat("1", 129)),
+		"number: value is longer than MaxLength, 128 digits written out":      decimal("1e128"),
+		"number: LATER at index 7":                                            &number.ParseError{Reason: "LATER", Index: 7},
 	} {
 		if fmt.Sprint(err) != want {
 			t.Errorf("got %v, want %s", err, want)
@@ -368,34 +369,66 @@ func TestARefusalHoldsNothingOfTheText(t *testing.T) {
 	bounded := must(number.NewParser(wide, number.ParserOptions{Max: max, MultipleOf: new(number.NewDecimal(7654322, 0))}))
 	finite := must(number.NewParser(wide, number.ParserOptions{RefuseOverflow: true}))
 	special := must(number.NewParser(wide, number.ParserOptions{}))
-	var refused []string
-	for _, err := range []error{
-		errOf(wide.Parse("76QZX\u00e9\u20ac\U0001f600")),
-		errOf(wide.Parse("7654321QZX")),
-		errOf(wide.Parse("7654321e")),
-		errOf(wide.Parse("QZX\xed\xa0\x80")),
-		errOf(wide.Parse("7654321QZX\u00e9\u20ac\U0001f600")),
-		errOf(short.Parse("7654321")),
-		errOf(wide.ParseRational("7654321/QZX")),
-		errOf(wide.ParseComplex("7654321+QZX")),
-		errOf(wide.Scan("QZX")),
-		errOf(number.Parser{}.ParseInt64("7654321.5")),
-		errOf(number.Parser{}.ParseInt64("76543210000000000000000")),
-		errOf(finite.ParseFloat64("7654321e999")),
-		errOf(finite.ParseFloat32("7654321e99")),
-		errOf(number.Parser{}.ParseDecimal("7654321e5000")),
-		errOf(special.ParseDecimal("-.inf")),
-		errOf(bounded.ParseInt64("7654321")),
+	type refusal struct {
+		text string
+		err  error
+	}
+	var refused []refusal
+	// The text beside each refusal, for the characters that its message must not name.
+	for _, r := range []refusal{
+		{"76QZX\u00e9\u20ac\U0001f600", errOf(wide.Parse("76QZX\u00e9\u20ac\U0001f600"))},
+		{"7654321QZX", errOf(wide.Parse("7654321QZX"))},
+		{"7654321e", errOf(wide.Parse("7654321e"))},
+		{"QZX\xed\xa0\x80", errOf(wide.Parse("QZX\xed\xa0\x80"))},
+		{"7654321QZX\u00e9\u20ac\U0001f600", errOf(wide.Parse("7654321QZX\u00e9\u20ac\U0001f600"))},
+		{"7654321", errOf(short.Parse("7654321"))},
+		{"7654321/QZX", errOf(wide.ParseRational("7654321/QZX"))},
+		{"7654321+QZX", errOf(wide.ParseComplex("7654321+QZX"))},
+		{"QZX", errOf(wide.Scan("QZX"))},
+		{"7654321.5", errOf(number.Parser{}.ParseInt64("7654321.5"))},
+		{"76543210000000000000000", errOf(number.Parser{}.ParseInt64("76543210000000000000000"))},
+		{"7654321e999", errOf(finite.ParseFloat64("7654321e999"))},
+		{"7654321e99", errOf(finite.ParseFloat32("7654321e99"))},
+		{"7654321e5000", errOf(number.Parser{}.ParseDecimal("7654321e5000"))},
+		{"-.inf", errOf(special.ParseDecimal("-.inf"))},
+		{"7654321", errOf(bounded.ParseInt64("7654321"))},
+		// Refused at the character itself, of each width, and at octets that are no UTF-8.
+		{"1\u00e9", errOf(wide.Parse("1\u00e9"))},
+		{"1\u20ac", errOf(wide.Parse("1\u20ac"))},
+		{"1\U0001f600", errOf(wide.Parse("1\U0001f600"))},
+		{"1\u202e", errOf(wide.Parse("1\u202e"))},
+		{"1\xff", errOf(wide.Parse("1\xff"))},
+		{"1\xe2\x82", errOf(wide.Parse("1\xe2\x82"))},
+		{"1\xed\xa0\x80", errOf(wide.Parse("1\xed\xa0\x80"))},
+		{"1$", errOf(wide.Parse("1$"))},
+		{"1\u00e9", errOf(number.Parser{}.ParseInt64("1\u00e9"))},
 	} {
-		if err == nil {
+		if r.err == nil {
 			t.Fatal("a text was not refused")
 		}
-		refused = append(refused, err.Error())
+		refused = append(refused, r)
 	}
-	for _, message := range refused {
-		for _, held := range []string{"QZX", "7654321", "76543", "\u00e9", "\u20ac", "\U0001f600", "\xed", "\ufffd"} {
-			if strings.Contains(message, held) {
-				t.Errorf("the message %q holds %q of the text", message, held)
+	for _, r := range refused {
+		message := r.err.Error()
+		held := []string{"QZX", "7654321", "76543", "Q", "Z", "$", "'", "\"", "`"}
+		// Each character beyond ASCII as itself, as the escapes that Go writes, and by its code
+		// point, and each octet that is no UTF-8 as an escape.
+		for _, c := range r.text {
+			if c < 0x80 {
+				continue
+			}
+			held = append(held, string(c), fmt.Sprintf("%U", c), fmt.Sprintf("U+%04x", c),
+				fmt.Sprintf("%x", c), fmt.Sprintf("%X", c), strings.Trim(strconv.QuoteToASCII(string(c)), `"`),
+				strings.Trim(strconv.Quote(string(c)), `"`))
+		}
+		for _, octet := range []byte(r.text) {
+			if octet >= 0x80 {
+				held = append(held, fmt.Sprintf("\\x%02x", octet), fmt.Sprintf("\\x%02X", octet))
+			}
+		}
+		for _, piece := range held {
+			if strings.Contains(message, piece) {
+				t.Errorf("the message %q of %q holds %q", message, r.text, piece)
 			}
 		}
 	}

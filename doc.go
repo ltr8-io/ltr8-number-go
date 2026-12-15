@@ -6,8 +6,8 @@
 // wider forms, such as "0xFF" and "1_000", and [ParserOptions] holds a value to bounds and to a
 // step.
 //
-// A text is at most 128 code points long unless a grammar admits more, and at most 1,024 in any. A read
-// refuses with a [*ParseError] or a [*ConstraintError]. No text panics.
+// A text is at most 128 code points long unless a grammar admits more, and at most 1,024 in any. A
+// read refuses with a [*ParseError] or a [*ConstraintError]. No text panics.
 //
 // A caller who holds bytes writes string(b), which allocates nothing for a short number.
 //

@@ -36,8 +36,8 @@ type ParserOptions struct {
 // A Parser reads the text of a number to its value. Its zero value reads by the zero [Grammar], and
 // admits every value. A Parser never changes, and may be used by many goroutines at once.
 //
-// A text is refused as [Grammar.Parse] refuses it, then for a value its type does not hold, and then
-// for a bound: the lower, the upper, then the step. Only the four reads of a float round.
+// A text is refused as [Grammar.Parse] refuses it, then for a value its type does not hold, and
+// then for a bound: the lower, the upper, then the step. Only the four reads of a float round.
 type Parser struct {
 	grammar               Grammar
 	allowIntegralDecimals bool
@@ -162,8 +162,8 @@ func (p Parser) ParseInt64(text string) (int64, error) {
 	return value, nil
 }
 
-// ParseBigInt reads an integer of any size that the grammar's MaxLength admits, in code points and in
-// digits. The caller may change it.
+// ParseBigInt reads an integer of any size that the grammar's MaxLength admits, in code points and
+// in digits. The caller may change it.
 func (p Parser) ParseBigInt(text string) (*big.Int, error) {
 	f, err := p.grammar.Parse(text)
 	if err != nil {
@@ -194,8 +194,8 @@ func (p Parser) ParseFloat32(text string) (float32, error) {
 }
 
 // ParseHexFloat reads a hexadecimal floating constant of C, "0x1.8p3", to the nearest float64, as
-// [Parser.ParseFloat64] reads a number. Only this and [Parser.ParseHexFloat32] take one, and neither
-// needs AllowRadixPrefixes.
+// [Parser.ParseFloat64] reads a number. Only this and [Parser.ParseHexFloat32] take one, and
+// neither needs AllowRadixPrefixes.
 func (p Parser) ParseHexFloat(text string) (float64, error) {
 	return p.float(text, true, 64)
 }
@@ -223,7 +223,8 @@ func (p Parser) float(text string, hexFloat bool, bits int) (float64, error) {
 }
 
 // ParseDecimal reads a number to its exact value, of no more digits than the grammar's MaxLength
-// when it is written out: by default "1e127" and "1e-127" are read, and "1e128" and "1e-128" refused.
+// when it is written out: by default "1e127" and "1e-127" are read, and "1e128" and "1e-128"
+// refused.
 func (p Parser) ParseDecimal(text string) (Decimal, error) {
 	f, err := p.grammar.Parse(text)
 	if err != nil {

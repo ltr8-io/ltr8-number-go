@@ -12,10 +12,9 @@ the same in every port.
   `E2 82` is one. `*ParseError.Index` still counts bytes
   ([#41](https://github.com/ltr8-io/ltr8-number/issues/41)).
 - Added: the module depends on `ltr8.io/unicode-units` v1.0.0, for the count.
-- Changed: a refusal holds nothing of the text. `*ParseError` and `*ConstraintError` carry a reason
-  or a constraint, and an index or a limit, as they did, and their messages state no more
+- Changed: the messages of a `*ParseError` of `ReasonSpecialValue` and of `ReasonRange` state the
+  index, as the others do: `number: value out of range at index 0`
   ([#45](https://github.com/ltr8-io/ltr8-number/issues/45)).
-
 - Added: a number's text read in full, against a grammar the caller sets, from the `number` of RFC
   8259 to wider forms other standards define. It gives the form as written, and the value as an
   `int64`, a `*big.Int`, an exact `Decimal`, or the nearest `float64` or `float32`, held to bounds
