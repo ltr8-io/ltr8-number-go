@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	number "github.com/ltr8-io/ltr8-number-go"
+	number "ltr8.io/number"
 )
 
 func long() number.Grammar {

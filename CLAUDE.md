@@ -89,7 +89,8 @@ line. CI is matched to the head commit: `gh run list --commit "$(git rev-parse H
 A release waits for the owner's word. **A tag `vX.Y.Z` is the release**: there is no registry to
 hold it for a review, and Go's module proxy keeps for good the first copy it is asked for. So no tag
 is made here before that word, and nothing asks the proxy or pkg.go.dev for this module: no
-`go get`, `go install` or `go list -m` of its path. The steps are not written yet.
+`go get`, `go install` or `go list -m` of its path. `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` is
+set in every command, and stays until the first release. The steps are not written yet.
 
 ## Conventions
 
