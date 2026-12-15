@@ -38,9 +38,10 @@ func (e *ParseError) Error() string {
 	case ReasonDecimal:
 		return fmt.Sprintf("number: decimal where an integer is wanted, at index %d", e.Index)
 	case ReasonSpecialValue:
-		return "number: NaN or infinity where a finite number is wanted"
+		return fmt.Sprintf("number: NaN or infinity where a finite number is wanted, at index %d",
+			e.Index)
 	case ReasonRange:
-		return "number: value out of range"
+		return fmt.Sprintf("number: value out of range at index %d", e.Index)
 	}
 	return fmt.Sprintf("number: %s at index %d", e.Reason, e.Index)
 }

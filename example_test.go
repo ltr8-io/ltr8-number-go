@@ -67,7 +67,7 @@ func ExampleParser_ParseFloat64() {
 	fmt.Println(finite.ParseFloat64("1e-400"))
 	// Output:
 	// +Inf <nil>
-	// 0 number: value out of range
+	// 0 number: value out of range at index 0
 	// 0 <nil>
 }
 

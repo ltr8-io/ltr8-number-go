@@ -114,7 +114,7 @@ fmt.Println(finite.ParseFloat64("1e999"))
 fmt.Println(finite.ParseFloat64("1e-400"))
 // Output:
 // +Inf <nil>
-// 0 number: value out of range
+// 0 number: value out of range at index 0
 // 0 <nil>
 ```
 
@@ -278,8 +278,9 @@ A `MaxLength` of 0 is one that is not set, and means 128. The library does not r
 value cost. A `Max` bounds the value.
 
 A text past the limit is refused before any of it is read as a number, so it may be one or not. A
-text of more than four times the limit in bytes is refused unread; one of fewer is counted, in code
-points, as far as the limit and no further, by ltr8-unicode-units. A byte that is no UTF-8 counts
+text of at most the limit in bytes is not counted, since a code point is a byte or more; one of
+more than four times the limit in bytes is refused unread; one between is counted, in code points,
+as far as the limit and no further, by ltr8-unicode-units. A byte that is no UTF-8 counts
 one code point for each maximal subpart of such bytes, so `E2 82` is one and `ED A0 80` is three.
 `Scan` holds no length, since it makes nothing and takes time in line with the text. `MinLength`
 refuses a shorter text in the same way, and one above 128 needs a `MaxLength` beside it.
