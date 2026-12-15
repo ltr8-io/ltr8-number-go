@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
+
+	"ltr8.io/unicode-units"
 )
 
 const (
@@ -23,18 +26,18 @@ type GrammarOptions struct {
 	AllowRadixPrefixes bool // "0xFF", "0o17" and "0b101"
 	AllowSpecialValues bool // ".nan", ".inf" and ".infinity", and the last two signed
 
-	// MaxLength is the greatest length of a text, in bytes. It is also the most digits that a text
+	// MaxLength is the greatest length of a text, in code points. It is also the most digits that a text
 	// with an exponent may have when it is written out without it, where it is read to a [Decimal]
 	// or a [math/big.Int]. It is at most [MaxLengthLimit]. A 0 is not set, and means
 	// [DefaultMaxLength].
 	MaxLength int
 
-	// MinLength is the least length of a text, in bytes.
+	// MinLength is the least length of a text, in code points.
 	MinLength int
 }
 
 // A Grammar reads the text of a number to its form. Its zero value reads RFC 8259's number, JSON's,
-// of at most [DefaultMaxLength] bytes. A Grammar never changes, and may be used by many goroutines
+// of at most [DefaultMaxLength] code points. A Grammar never changes, and may be used by many goroutines
 // at once.
 //
 // Every read but [Grammar.Scan] refuses a text whose length the grammar does not admit, with a
@@ -70,13 +73,45 @@ func orDefault(maxLength int) int {
 }
 
 func (g Grammar) scanner(text string) (scanner[string], error) {
-	if len(text) < g.options.MinLength {
+	if shorter(text, g.options.MinLength) {
 		return scanner[string]{}, &ConstraintError{ConstraintMinLength, g.options.MinLength, false}
 	}
-	if limit := orDefault(g.options.MaxLength); len(text) > limit {
+	if limit := orDefault(g.options.MaxLength); longer(text, limit) {
 		return scanner[string]{}, &ConstraintError{ConstraintMaxLength, limit, false}
 	}
 	return scanner[string]{options: g.options, text: text}, nil
+}
+
+// Whether text has more than limit code points. A text that is no UTF-8 counts one for each maximal
+// subpart of its ill-formed octets, as ltr8-unicode-units counts, which is asked where the octets
+// do not settle it: a code point is one to four octets here, so a text of no more octets than the
+// limit is no longer than it, and one of more than four times as many is longer, unread.
+//
+// The text is cloned for the call, which is made for a text of 129 to 512 octets by default and
+// reads no more than the limit of it. ltr8-unicode-units' count is generic, and Go takes a text
+// given to one to escape, so the number's text, which a caller may have made on its stack by
+// string(b), would be moved to the heap for every read that the call is written in, made or not.
+func longer(text string, limit int) bool {
+	switch {
+	case len(text) <= limit:
+		return false
+	case (len(text)+3)/4 > limit:
+		return true
+	}
+	return units.LongerThanCodePoints(strings.Clone(text), int64(limit))
+}
+
+// Whether text has fewer than limit code points, as longer asks it.
+func shorter(text string, limit int) bool {
+	switch {
+	case limit <= 0:
+		return false
+	case len(text) < limit:
+		return true
+	case (len(text)+3)/4 >= limit:
+		return false
+	}
+	return units.ShorterThanCodePoints(strings.Clone(text), int64(limit))
 }
 
 // Parse reads a number to its form as written, which shares the memory of text.

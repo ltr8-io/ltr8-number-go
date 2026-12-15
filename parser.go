@@ -162,7 +162,7 @@ func (p Parser) ParseInt64(text string) (int64, error) {
 	return value, nil
 }
 
-// ParseBigInt reads an integer of any size that the grammar's MaxLength admits, in bytes and in
+// ParseBigInt reads an integer of any size that the grammar's MaxLength admits, in code points and in
 // digits. The caller may change it.
 func (p Parser) ParseBigInt(text string) (*big.Int, error) {
 	f, err := p.grammar.Parse(text)
