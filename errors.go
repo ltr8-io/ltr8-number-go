@@ -67,19 +67,19 @@ type ConstraintError struct {
 	// Limit is the length that ConstraintMinLength or ConstraintMaxLength allows, and 0 for any
 	// other constraint.
 	Limit int
-	// Digits is whether Limit counts the digits of the value written out, and not the bytes of the
-	// text. "1e128" is five bytes and 129 digits.
+	// Digits is whether Limit counts the digits of the value written out, and not the code points of
+	// the text. "1e128" is five code points and 129 digits.
 	Digits bool
 }
 
 func (e *ConstraintError) Error() string {
 	switch {
 	case e.Constraint == ConstraintMinLength:
-		return fmt.Sprintf("number: text is shorter than MinLength, %d bytes", e.Limit)
+		return fmt.Sprintf("number: text is shorter than MinLength, %d code points", e.Limit)
 	case e.Constraint == ConstraintMaxLength && e.Digits:
 		return fmt.Sprintf("number: value is longer than MaxLength, %d digits written out", e.Limit)
 	case e.Constraint == ConstraintMaxLength:
-		return fmt.Sprintf("number: text is longer than MaxLength, %d bytes", e.Limit)
+		return fmt.Sprintf("number: text is longer than MaxLength, %d code points", e.Limit)
 	}
 	return fmt.Sprintf("number: value is refused by %s", e.Constraint)
 }

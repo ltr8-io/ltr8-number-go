@@ -26,7 +26,7 @@ import number "ltr8.io/number"
 The zero `Parser` reads JSON's numbers:
 
 ```go
-var parser number.Parser // JSON's number, of at most 128 bytes
+var parser number.Parser // JSON's number, of at most 128 code points
 
 count, err := parser.ParseInt64("42")
 fmt.Println(count, err)
@@ -71,7 +71,7 @@ fmt.Println(cents.ParseFloat64("-1"))
 | `AllowSeparators` | `1_000`, a `_` between two digits |
 | `AllowRadixPrefixes` | `0xFF`, `0o17`, `0b101` |
 | `AllowSpecialValues` | `.nan`, `.inf`, `.infinity` and the last two signed |
-| `MinLength`, `MaxLength` | texts of that many bytes (How long a text may be) |
+| `MinLength`, `MaxLength` | texts of that many code points (How long a text may be) |
 
 | Field of `ParserOptions` | Admits |
 |---|---|
@@ -240,7 +240,7 @@ if refusal, ok := errors.AsType[*number.ParseError](err); ok {
 
 | What is read | Default | At most | Counted in |
 |---|---|---|---|
-| A number, rational, complex number or hexadecimal float | 128 | 1,024 | bytes of the text |
+| A number, rational, complex number or hexadecimal float | 128 | 1,024 | code points of the text |
 | The value of a decimal, read to a `*big.Int` or a `Decimal` | 128 | 1,024 | digits of the value written out with no exponent, its sign and its point aside |
 
 An exponent makes a long value of a short text. `1e-127` has 128 digits written out and is read, and
@@ -274,18 +274,24 @@ fmt.Println(modulus.BitLen(), err)
 ```
 
 A `MaxLength` of 0 is one that is not set, and means 128. The library does not read a text past
-1,024 bytes, which takes a parser of one's own. The limit bounds the work that a text and its value
-cost. A `Max` bounds the value.
+1,024 code points, which takes a parser of one's own. The limit bounds the work that a text and its
+value cost. A `Max` bounds the value.
 
-A text past the limit is refused before any of it is read, so it may be a number or not. `Scan`
-holds no length, since it makes nothing and takes time in line with the text. `MinLength` refuses a
-shorter text in the same way, and one above 128 needs a `MaxLength` beside it.
+A text past the limit is refused before any of it is read as a number, so it may be one or not. A
+text of more than four times the limit in bytes is refused unread; one of fewer is counted, in code
+points, as far as the limit and no further, by ltr8-unicode-units. A byte that is no UTF-8 counts
+one code point for each maximal subpart of such bytes, so `E2 82` is one and `ED A0 80` is three.
+`Scan` holds no length, since it makes nothing and takes time in line with the text. `MinLength`
+refuses a shorter text in the same way, and one above 128 needs a `MaxLength` beside it.
 
 A bound or a `MultipleOf` has at most 1,024 digits, and a power of ten of -8,192 to 8,192.
 
 ## Requirements
 
-Go 1.26 or later, and nothing else: the package uses the standard library alone.
+Go 1.26 or later, and one module beside the standard library: `ltr8.io/unicode-units` v1.0.0, which
+counts a text's code points against a limit. Until the first release, every `go` command here sets
+`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*`, so that Go reads the module from GitHub and asks no
+proxy.
 
 ## Building
 

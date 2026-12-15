@@ -193,10 +193,10 @@ func TestLength(t *testing.T) {
 	options := number.GrammarOptions{MinLength: 2, MaxLength: 4}
 	for name, read := range readers(must(number.NewGrammar(options))) {
 		for text, want := range map[string]number.ConstraintError{
-			"1":     {Constraint: number.ConstraintMinLength, Limit: 2},
-			"":      {Constraint: number.ConstraintMinLength, Limit: 2},
-			"xxxxx": {Constraint: number.ConstraintMaxLength, Limit: 4},
-			"éé1":   {Constraint: number.ConstraintMaxLength, Limit: 4},
+			"1":                    {Constraint: number.ConstraintMinLength, Limit: 2},
+			"":                     {Constraint: number.ConstraintMinLength, Limit: 2},
+			"xxxxx":                {Constraint: number.ConstraintMaxLength, Limit: 4},
+			"\u00e9\u00e91\u00e91": {Constraint: number.ConstraintMaxLength, Limit: 4},
 		} {
 			refusal, ok := errors.AsType[*number.ConstraintError](read(text))
 			if !ok || *refusal != want {
@@ -238,7 +238,7 @@ func TestBytesThatAreNoUTF8(t *testing.T) {
 			}
 			long := strings.Repeat("0", 6-len(bad)) + bad
 			if refusal, ok := errors.AsType[*number.ConstraintError](read(long)); !ok || refusal.Constraint != number.ConstraintMaxLength {
-				t.Errorf("%s of %q, 6 bytes: got %v", name, long, read(long))
+				t.Errorf("%s of %q, 6 code points: got %v", name, long, read(long))
 			}
 		}
 	}
@@ -259,8 +259,8 @@ func TestErrorsSayWhatIsWrong(t *testing.T) {
 		"number: NaN or infinity where a finite number is wanted":        read(".nan"),
 		"number: value out of range":                                     float("1e999"),
 		"number: value is refused by ExclusiveMax":                       read("500"),
-		"number: text is shorter than MinLength, 1 bytes":                read(""),
-		"number: text is longer than MaxLength, 128 bytes":               read(strings.Repeat("1", 129)),
+		"number: text is shorter than MinLength, 1 code points":          read(""),
+		"number: text is longer than MaxLength, 128 code points":         read(strings.Repeat("1", 129)),
 		"number: value is longer than MaxLength, 128 digits written out": decimal("1e128"),
 		"number: LATER at index 7":                                       &number.ParseError{Reason: "LATER", Index: 7},
 	} {
@@ -277,5 +277,126 @@ func TestErrorsAreFoundByType(t *testing.T) {
 	if !errors.As(fmt.Errorf("line 3: %w", err), &refusal) ||
 		*refusal != (number.ParseError{Reason: number.ReasonDecimal, Index: 1}) {
 		t.Errorf("got %v", refusal)
+	}
+}
+
+// A length counts code points: the limit, one under it and one over it, for a character of each
+// width in UTF-8 and for the octets that are no UTF-8, whose maximal subparts count one each. A
+// count of one a bad octet reads E2 82 as two, and ED A0 80 as one.
+func TestLengthIsCodePoints(t *testing.T) {
+	const limit = 5
+	for name, one := range map[string]struct {
+		text   string
+		points int // What one of them counts.
+	}{
+		"one octet":                      {"x", 1},
+		"two octets":                     {"\u00e9", 1},
+		"three octets":                   {"\u20ac", 1},
+		"four octets":                    {"\U0001f600", 1},
+		"a lead and one continuation":    {"\xe2\x82", 1},
+		"a four-octet lead and two":      {"\xf0\x9f\x98", 1},
+		"a lead outside Table 3-7":       {"\xff", 1},
+		"an encoded surrogate, ED A0 80": {"\xed\xa0\x80", 3},
+		"a byte order mark":              {"\ufeff", 1},
+	} {
+		for around, n := range map[string]int{"under": limit - 1, "at": limit, "over": limit + 1} {
+			points := n * one.points
+			// A text that holds a character no number holds is refused for it, and not for its length,
+			// unless its length is refused first.
+			want := number.ConstraintMaxLength
+			grammar := must(number.NewGrammar(number.GrammarOptions{MaxLength: limit}))
+			for reader, read := range readers(grammar) {
+				text := strings.Repeat(one.text, n)
+				err := read(text)
+				if points > limit {
+					if refusal, ok := errors.AsType[*number.ConstraintError](err); !ok || refusal.Constraint != want || refusal.Limit != limit {
+						t.Errorf("%s of %s %s the limit, %q: got %v, want a refusal for the length", reader, name, around, text, err)
+					}
+					continue
+				}
+				if refusal, ok := errors.AsType[*number.ParseError](err); !ok || refusal.Reason != number.ReasonCharacter || refusal.Index != 0 {
+					t.Errorf("%s of %s %s the limit, %q: got %v, want a character out of place at 0", reader, name, around, text, err)
+				}
+			}
+			min := must(number.NewGrammar(number.GrammarOptions{MinLength: limit}))
+			for reader, read := range readers(min) {
+				text := strings.Repeat(one.text, n)
+				err := read(text)
+				if points < limit {
+					if refusal, ok := errors.AsType[*number.ConstraintError](err); !ok || refusal.Constraint != number.ConstraintMinLength || refusal.Limit != limit {
+						t.Errorf("%s of %s %s the minimum, %q: got %v, want a refusal for the length", reader, name, around, text, err)
+					}
+					continue
+				}
+				if _, ok := errors.AsType[*number.ParseError](err); !ok {
+					t.Errorf("%s of %s %s the minimum, %q: got %v, want a refusal of the text", reader, name, around, text, err)
+				}
+			}
+		}
+	}
+}
+
+// The default and the upper bound are in code points, and a text of four times as many octets is
+// within them.
+func TestTheDefaultAndTheUpperBoundAreInCodePoints(t *testing.T) {
+	for limit, grammar := range map[int]number.Grammar{
+		number.DefaultMaxLength: {},
+		number.MaxLengthLimit:   must(number.NewGrammar(number.GrammarOptions{MaxLength: number.MaxLengthLimit})),
+	} {
+		for _, point := range []string{"1", "\u00e9", "\u20ac", "\U0001f600", "\xe2\x82"} {
+			_, atLimit := grammar.Parse(strings.Repeat(point, limit))
+			_, overLimit := grammar.Parse(strings.Repeat(point, limit+1))
+			if _, ok := errors.AsType[*number.ConstraintError](atLimit); ok {
+				t.Errorf("%d of %q are refused for their length: %v", limit, point, atLimit)
+			}
+			if refusal, ok := errors.AsType[*number.ConstraintError](overLimit); !ok || refusal.Limit != limit {
+				t.Errorf("%d of %q are not refused for their length: %v", limit+1, point, overLimit)
+			}
+		}
+	}
+}
+
+func errOf[T any](_ T, err error) error { return err }
+
+// A refusal holds nothing of the text: its message states the reason, the index and the limit, and
+// shows none of the text's characters, its digits among them. Its fields are a reason, an index, a
+// constraint, a limit and a flag, so nothing else is held.
+func TestARefusalHoldsNothingOfTheText(t *testing.T) {
+	wide := must(number.NewGrammar(number.GrammarOptions{AllowSpecialValues: true, MaxLength: 12}))
+	short := must(number.NewGrammar(number.GrammarOptions{MinLength: 8, MaxLength: 12}))
+	max := new(number.NewDecimal(7654320, 0))
+	bounded := must(number.NewParser(wide, number.ParserOptions{Max: max, MultipleOf: new(number.NewDecimal(7654322, 0))}))
+	finite := must(number.NewParser(wide, number.ParserOptions{RefuseOverflow: true}))
+	special := must(number.NewParser(wide, number.ParserOptions{}))
+	var refused []string
+	for _, err := range []error{
+		errOf(wide.Parse("76QZX\u00e9\u20ac\U0001f600")),
+		errOf(wide.Parse("7654321QZX")),
+		errOf(wide.Parse("7654321e")),
+		errOf(wide.Parse("QZX\xed\xa0\x80")),
+		errOf(wide.Parse("7654321QZX\u00e9\u20ac\U0001f600")),
+		errOf(short.Parse("7654321")),
+		errOf(wide.ParseRational("7654321/QZX")),
+		errOf(wide.ParseComplex("7654321+QZX")),
+		errOf(wide.Scan("QZX")),
+		errOf(number.Parser{}.ParseInt64("7654321.5")),
+		errOf(number.Parser{}.ParseInt64("76543210000000000000000")),
+		errOf(finite.ParseFloat64("7654321e999")),
+		errOf(finite.ParseFloat32("7654321e99")),
+		errOf(number.Parser{}.ParseDecimal("7654321e5000")),
+		errOf(special.ParseDecimal("-.inf")),
+		errOf(bounded.ParseInt64("7654321")),
+	} {
+		if err == nil {
+			t.Fatal("a text was not refused")
+		}
+		refused = append(refused, err.Error())
+	}
+	for _, message := range refused {
+		for _, held := range []string{"QZX", "7654321", "76543", "\u00e9", "\u20ac", "\U0001f600", "\xed", "\ufffd"} {
+			if strings.Contains(message, held) {
+				t.Errorf("the message %q holds %q of the text", message, held)
+			}
+		}
 	}
 }

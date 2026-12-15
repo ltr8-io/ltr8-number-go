@@ -14,7 +14,7 @@ import (
 )
 
 func Example() {
-	var parser number.Parser // JSON's number, of at most 128 bytes
+	var parser number.Parser // JSON's number, of at most 128 code points
 
 	count, err := parser.ParseInt64("42")
 	fmt.Println(count, err)
