@@ -17,10 +17,10 @@ Nothing is released yet.
 
 ## Use
 
-The package's name is `number`, and its import path ends in another, so the import names it:
+The package's name is `number`, the last element of its import path:
 
 ```
-import number "github.com/ltr8-io/ltr8-number-go"
+import number "ltr8.io/number"
 ```
 
 The zero `Parser` reads JSON's numbers:
