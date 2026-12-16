@@ -35,8 +35,8 @@ Five rules are the project's:
   `Refs ltr8-io/ltr8-number#N` and never close: an issue that names ports is closed at the hub, when
   its fix is released in every port it names. No issue is opened here, and no pull request is
   taken from outside the project (`CONTRIBUTING.md`): a change is made in every port at once.
-- **The version is the project's**, the same in every port. No file here holds one: a Go module's
-  version is its tag, and the owner agrees one first.
+- **The `MAJOR.MINOR` is the project's**, the same in every port, and the patch is this port's own.
+  No file here holds a version: a Go module's version is its tag, and the owner agrees one first.
 
 ## Build
 
