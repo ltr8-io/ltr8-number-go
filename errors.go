@@ -52,8 +52,12 @@ func (e *ParseError) Error() string {
 type Constraint string
 
 const (
-	ConstraintMinLength    Constraint = "MinLength"
-	ConstraintMaxLength    Constraint = "MaxLength"
+	ConstraintMinLength Constraint = "MinLength"
+	ConstraintMaxLength Constraint = "MaxLength"
+	// ConstraintExponent is a rule of a decimal and no option: the value is not zero, and the
+	// power of ten of its leading digit is outside IEEE 754 decimal128's, from -6176 to 6144,
+	// subnormals included. It is judged after MaxLength and before Min.
+	ConstraintExponent     Constraint = "Exponent"
 	ConstraintMin          Constraint = "Min"
 	ConstraintExclusiveMin Constraint = "ExclusiveMin"
 	ConstraintMax          Constraint = "Max"
@@ -68,8 +72,8 @@ type ConstraintError struct {
 	// Limit is the length that ConstraintMinLength or ConstraintMaxLength allows, and 0 for any
 	// other constraint.
 	Limit int
-	// Digits is whether Limit counts the digits of the value written out, and not the code points of
-	// the text. "1e128" is five code points and 129 digits.
+	// Digits is whether Limit counts the digits of an integer's value written out, and not the code
+	// points of the text. "1e128" is five code points and 129 digits.
 	Digits bool
 }
 
@@ -81,6 +85,9 @@ func (e *ConstraintError) Error() string {
 		return fmt.Sprintf("number: value is longer than MaxLength, %d digits written out", e.Limit)
 	case e.Constraint == ConstraintMaxLength:
 		return fmt.Sprintf("number: text is longer than MaxLength, %d code points", e.Limit)
+	case e.Constraint == ConstraintExponent:
+		return fmt.Sprintf("number: the exponent of the value is outside the range of decimal128, "+
+			"%d to %d", leastExponent, greatestExponent)
 	}
 	return fmt.Sprintf("number: value is refused by %s", e.Constraint)
 }

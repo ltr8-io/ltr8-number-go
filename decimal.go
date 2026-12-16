@@ -14,9 +14,9 @@ import (
 // A Decimal never changes, and shares nothing with a caller that could change it. It has no
 // arithmetic: [Decimal.Unscaled] and [Decimal.Exponent] give what math/big needs for it.
 //
-// One that a [Parser] reads is safe to write out with no exponent: it then has at most the grammar's
-// MaxLength digits, or a fifth more where its text is a hexadecimal integer. One that a program makes
-// may have any power of ten.
+// One that a [Parser] reads has the power of ten of its leading digit from -6176 to 6144, the range
+// of IEEE 754 decimal128 with its subnormals, and a zero has an exponent from -6176 to 0. One that
+// a program makes may have any power of ten.
 type Decimal struct {
 	_ [0]func() // Two equal numbers may differ in their fields.
 
@@ -90,10 +90,10 @@ func (d Decimal) Cmp(other Decimal) int {
 // "1e3" or "1e-9". It writes the point in place for up to five zeros after it, and an exponent past
 // that, so the text is never much longer than the digits.
 //
-// A read under a MaxLength that admits it gives the same decimal back, but for a zero of a power of
-// ten above 0, which reads back as the plain 0. No MaxLength admits a text or a value of more than
-// [MaxLengthLimit], so "1e1024", and the decimal digits of the longest hexadecimal integers, are
-// written and never read back.
+// A read under a MaxLength that admits the text gives the same decimal back, but for a zero of a
+// power of ten above 0, which reads back as the plain 0, and one below -6176, which reads back as
+// that. No read admits a value past decimal128's range, so "1e6145" is written and never read back,
+// nor a text of more than [MaxLengthLimit] code points.
 func (d Decimal) String() string {
 	digits := d.digits
 	if digits == "" {
@@ -119,7 +119,8 @@ func (d Decimal) String() string {
 func (d Decimal) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
 
 // UnmarshalText reads RFC 8259's number, as a [Parser] does whose grammar sets a MaxLength of
-// [MaxLengthLimit] and no other option. So it refuses what [Decimal.String] writes of a longer one.
+// [MaxLengthLimit] and no other option. So it refuses what [Decimal.String] writes of a longer text
+// or of an exponent outside decimal128's.
 func (d *Decimal) UnmarshalText(text []byte) error {
 	p := Parser{grammar: Grammar{options: GrammarOptions{MaxLength: MaxLengthLimit}}}
 	value, err := p.ParseDecimal(string(text))
@@ -140,6 +141,25 @@ func (d *Decimal) UnmarshalJSON(text []byte) error {
 		return nil
 	}
 	return d.UnmarshalText(text)
+}
+
+// The least and the greatest power of ten of a non-zero decimal's leading digit that a read takes:
+// IEEE 754 decimal128's, its subnormals among them, so that every finite decimal128 is read.
+const (
+	leastExponent          = -6176
+	leastExponentMagnitude = -leastExponent
+	greatestExponent       = 6144
+)
+
+// Whether the decimal is not zero and its leading digit is at a power of ten outside decimal128's.
+// It is judged from the digits and the exponent, which a text's length bounds, and writes nothing
+// out.
+func (d Decimal) exponentOutOfRange() bool {
+	if d.digits == "" {
+		return false
+	}
+	leading := int64(len(d.digits)) - 1 + d.exponent
+	return leading < leastExponent || leading > greatestExponent
 }
 
 // How many digits the number has when it is written out with no exponent, its sign and its point

@@ -5,6 +5,22 @@ port; its patch is this port's own.
 
 ## Unreleased
 
+An exact decimal is bounded by IEEE 754 decimal128's exponents, not by its digits written out
+(ltr8-io/ltr8-number#50). A caller that switches over `Constraint` adds a case for the new one; one
+that relied on `ParseDecimal` refusing a value of many digits written out bounds the value itself.
+
+- Added: `ConstraintExponent`, which a `*ConstraintError` names when a `Decimal` is read whose value
+  is not zero and whose leading digit's power of ten is outside -6176 to 6144, subnormals included.
+  `Limit` is 0 and `Digits` false, and no option moves it. It is judged from the text's digits and
+  exponent, so `1e1000000000` is refused as `1e6145` is, after `MaxLength` and before `Min`.
+- Changed: `Parser.ParseDecimal` and `Form.Decimal` no longer hold `MaxLength` on the value's digits
+  written out. `1e200`, `1e1024` and `1e-6176` are read at the default length, and `1e6145` and
+  `1e-6177` are refused as `ConstraintExponent`. A zero is read whatever its exponent, which is held
+  to -6176 to 0: `0e-9999` has an exponent of -6176. `ParseBigInt` keeps `MaxLength` on its digits
+  written out, so `Digits` is of an integer alone and `1e128` is still refused there.
+- Changed: `Decimal.UnmarshalText` and `UnmarshalJSON` read `1e1024`, which they refused, and refuse
+  `1e6145`.
+
 - Changed: a text's length counts code points, as every port's does, where it counted bytes.
   `MinLength` and `MaxLength` keep their figures, 128 by default and 1,024 at most, and the messages
   of a `*ConstraintError` say "code points". A text of 100 two-byte characters, over the limit

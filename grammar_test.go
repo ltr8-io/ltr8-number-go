@@ -253,17 +253,20 @@ func TestErrorsSayWhatIsWrong(t *testing.T) {
 	finite := must(number.NewParser(special, number.ParserOptions{RefuseOverflow: true}))
 	float := func(text string) error { _, err := finite.ParseFloat64(text); return err }
 	decimal := func(text string) error { _, err := parser.ParseDecimal(text); return err }
+	integral := must(number.NewParser(special, number.ParserOptions{AllowIntegralDecimals: true}))
+	bigInt := func(text string) error { _, err := integral.ParseBigInt(text); return err }
 	for want, err := range map[string]error{
-		"number: unexpected character at index 1":                             read("1x"),
-		"number: unexpected end of text at index 2":                           read("1."),
-		"number: decimal where an integer is wanted, at index 2":              read("-1e3"),
-		"number: NaN or infinity where a finite number is wanted, at index 0": read(".nan"),
-		"number: value out of range at index 0":                               float("1e999"),
-		"number: value is refused by ExclusiveMax":                            read("500"),
-		"number: text is shorter than MinLength, 1 code points":               read(""),
-		"number: text is longer than MaxLength, 128 code points":              read(strings.Repeat("1", 129)),
-		"number: value is longer than MaxLength, 128 digits written out":      decimal("1e128"),
-		"number: LATER at index 7":                                            &number.ParseError{Reason: "LATER", Index: 7},
+		"number: unexpected character at index 1":                                             read("1x"),
+		"number: unexpected end of text at index 2":                                           read("1."),
+		"number: decimal where an integer is wanted, at index 2":                              read("-1e3"),
+		"number: NaN or infinity where a finite number is wanted, at index 0":                 read(".nan"),
+		"number: value out of range at index 0":                                               float("1e999"),
+		"number: value is refused by ExclusiveMax":                                            read("500"),
+		"number: text is shorter than MinLength, 1 code points":                               read(""),
+		"number: text is longer than MaxLength, 128 code points":                              read(strings.Repeat("1", 129)),
+		"number: the exponent of the value is outside the range of decimal128, -6176 to 6144": decimal("1e6145"),
+		"number: value is longer than MaxLength, 128 digits written out":                      bigInt("1e128"),
+		"number: LATER at index 7":                                                            &number.ParseError{Reason: "LATER", Index: 7},
 	} {
 		if fmt.Sprint(err) != want {
 			t.Errorf("got %v, want %s", err, want)
@@ -389,7 +392,7 @@ func TestARefusalHoldsNothingOfTheText(t *testing.T) {
 		{"76543210000000000000000", errOf(number.Parser{}.ParseInt64("76543210000000000000000"))},
 		{"7654321e999", errOf(finite.ParseFloat64("7654321e999"))},
 		{"7654321e99", errOf(finite.ParseFloat32("7654321e99"))},
-		{"7654321e5000", errOf(number.Parser{}.ParseDecimal("7654321e5000"))},
+		{"7654321e6140", errOf(number.Parser{}.ParseDecimal("7654321e6140"))},
 		{"-.inf", errOf(special.ParseDecimal("-.inf"))},
 		{"7654321", errOf(bounded.ParseInt64("7654321"))},
 		// Refused at the character itself, of each width, and at octets that are no UTF-8.
