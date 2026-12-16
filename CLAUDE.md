@@ -128,11 +128,19 @@ Each is easy to break silently; the test that holds it is named.
   the reason, the index and the limit, and its fields are the same.
 - **No read does work in proportion to an exponent.** A value is compared, and its step judged, on
   its digits and its power of ten, and the digits are counted before a zero is written out
-  (`TestNoTextIsCostly`, `TestValuesAreHeldToTheirDigits`). An exponent is capped only far past
-  every bound and its digits (`TestFarExponentsUnderABound`). A hexadecimal float is judged in
-  powers of two, and is never made a `Decimal` (`TestFarBinaryExponentsUnderABound`).
-- **An exact value has at most `MaxLength` digits written out**, and a form holds the limit of the
-  grammar that read it (`TestValuesAreHeldToTheirDigits`).
+  (`TestNoTextIsCostly`, `TestIntegersAreHeldToTheirDigits`, `TestAFarExponentCostsNothing`). An
+  exponent is capped only far past every bound and its digits (`TestFarExponentsUnderABound`). A
+  hexadecimal float is judged in powers of two, and is never made a `Decimal`
+  (`TestFarBinaryExponentsUnderABound`).
+- **An exact decimal's size is its exponent, and an integer's is its digits written out.** A
+  `Decimal` read holds the power of ten of a non-zero value's leading digit to decimal128's,
+  subnormals included, -6176 to 6144, as `ConstraintExponent`, which has no `Limit` and which no
+  option moves. It is judged from the digits and the exponent before the value is made, after the
+  length and the form and before the bounds (`TestDecimalExponentEnds`,
+  `TestDecimalExponentIsJudgedInOrder`). A zero is read with an exponent of -6176 to 0. A
+  `*big.Int` read keeps `MaxLength` on its digits written out, counted before a zero is written
+  out, and a form holds the limit of the grammar that read it for that
+  (`TestIntegersAreHeldToTheirDigits`).
 - **No text panics**, and every read of a text agrees with the others (`FuzzRead`).
 - **A bound and a step judge the exact value of the text**, never the float it rounds to (`TestHub`,
   `TestBoundsAgainstMathBig`, `TestHexFloatsUnderABoundAgainstMathBig`).
@@ -146,8 +154,8 @@ Each is easy to break silently; the test that holds it is named.
 - **A `Decimal` never changes, and no `*big.Int` is shared** with a caller, in or out
   (`TestNothingIsShared`).
 - **A `Decimal` is written to a JSON number of the same digits and power of ten**, which reads back
-  to them where it is within a read's limit of 1,024 (`TestDecimalJSON`,
-  `TestDecimalsAgainstMathBig`). One past it is written and not read back
+  to them where it is within a read's limits, 1,024 code points and decimal128's exponents
+  (`TestDecimalJSON`, `TestDecimalsAgainstMathBig`). One past them is written and not read back
   (`TestNotEveryDecimalReadsBack`). What is written is seen in every caller's documents, so a change
   of it breaks them.
 - **A `Decimal` is read from text by RFC 8259's form alone**, whatever calls it

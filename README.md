@@ -128,8 +128,8 @@ of the languages that the library is written in, or is next to be, has a stable 
 either: Java, TypeScript, Rust, Go and Python.
 
 In place of them, the form of a number holds its text whole, whatever its exponent. Its exact
-decimal does not cover the range: it has at most 1,024 digits written out, where a binary128 goes to
-about 1.19e4932.
+decimal covers a binary128's range, which goes to about 1.19e4932, and not a binary256's: its
+exponent is held to decimal128's (How long a text may be).
 
 ### The form of a number
 
@@ -201,9 +201,10 @@ It is written to JSON as a number, as a `*big.Int` is, and not as a string. It i
 under a `MaxLength` of 1,024, since `encoding/json` has no place for an option. A field that takes
 untrusted text under a lower limit is a `json.Number`, which a `Parser` then reads.
 
-Not every `Decimal` that is written reads back, since none of more than 1,024 digits written out is
-read. A program may make `1e1024`, which is written so and refused. A hexadecimal integer of some
-850 digits or more is read, and written as a decimal of more than 1,024.
+Not every `Decimal` that is written reads back, since none whose leading digit is past decimal128's
+exponents, -6176 to 6144, is read, and no text of more than 1,024 code points. A program may make
+`1e6145`, which is written so and refused. A hexadecimal integer of some 850 digits or more is read,
+and written as a decimal of more than 1,024 code points.
 
 ## What it refuses
 
@@ -241,13 +242,24 @@ if refusal, ok := errors.AsType[*number.ParseError](err); ok {
 | What is read | Default | At most | Counted in |
 |---|---|---|---|
 | A number, rational, complex number or hexadecimal float | 128 | 1,024 | code points of the text |
-| The value of a decimal, read to a `*big.Int` or a `Decimal` | 128 | 1,024 | digits of the value written out with no exponent, its sign and its point aside |
+| The value of a decimal, read to a `*big.Int` | 128 | 1,024 | digits of the value written out with no exponent, its sign and its point aside |
 
-An exponent makes a long value of a short text. `1e-127` has 128 digits written out and is read, and
-`1e-128` is refused, as `1e128` is. So what is read is quick to compute with. An `int64`, a
-`float64`, a `float32` and an integer in base 16, 8 or 2 are held to the length of the text alone.
+An exponent makes a long integer of a short text. `1e127` has 128 digits written out and is read,
+and `1e128` is refused. An `int64`, a `float64`, a `float32` and an integer in base 16, 8 or 2 are
+held to the length of the text alone.
 
-Both limits are this library's and no standard's. Every integer of 256 bits fits the default, in
+A `Decimal` is held to a size instead, IEEE 754 decimal128's exponents. The power of ten of a
+value's leading digit lies from -6176 to 6144, subnormals included, and a value past either end is
+refused with `ConstraintExponent`, whatever the length. So `1e200`, `1e1024` and `1e-6176` are read
+at the default length, and `1e6145` and `1e-6177` are not. `ConstraintExponent` is a rule of the
+format and no option, so its `*ConstraintError` has no `Limit`, and `MaxLength` does not move it. It
+is judged from the text's digits and exponent, before the value is made, after the length and the
+form and before the bounds and the step, so an exponent of any size costs nothing: `1e1000000000` is
+refused as `1e6145` is. A zero is read whatever its exponent, which is held to -6176 to 0: `0e9` is
+read as 0, `0.00` keeps its two places, and `0e-9999` has an exponent of -6176. The range bounds
+what a program can do with a value: the sum of `9e6144` and `9e-6176` has 12,321 digits.
+
+These limits are this library's and no standard's, but for the exponent's, which is decimal128's. Every integer of 256 bits fits the default, in
 decimal or hexadecimal, with the usual separators. A grammar takes a longer text, up to 1,024:
 
 ```go

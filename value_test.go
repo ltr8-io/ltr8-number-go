@@ -531,39 +531,41 @@ func TestNoValueIsBesideARefusal(t *testing.T) {
 	}
 }
 
-// The digits of a value are counted before a zero of its exponent is written out.
-func TestValuesAreHeldToTheirDigits(t *testing.T) {
+// The digits of an integer are counted before a zero of its exponent is written out. A decimal is
+// held to its exponent and not to its digits.
+func TestIntegersAreHeldToTheirDigits(t *testing.T) {
 	grammar := must(number.NewGrammar(number.GrammarOptions{MaxLength: 10}))
 	parser := must(number.NewParser(grammar, number.ParserOptions{AllowIntegralDecimals: true}))
 	tooLong := number.ConstraintError{Constraint: number.ConstraintMaxLength, Limit: 10, Digits: true}
 	for _, c := range []struct {
-		text             string
-		integer, decimal bool
+		text    string
+		integer bool
 	}{
-		{"1e9", true, true},
-		{"1e10", false, false},
-		{"12e8", true, true},
-		{"12e9", false, false},
-		{"0e99", true, true},
-		{"1e99999999", false, false},
-		{"10e-1", true, true},
-		{"0e-9", true, true},
-		{"0e-10", true, false},
-		{"100e-10", true, false}, // No integer at all, so the refusal is another.
+		{"1e9", true},
+		{"1e10", false},
+		{"12e8", true},
+		{"12e9", false},
+		{"0e99", true},
+		{"1e99999999", false},
+		{"10e-1", true},
+		{"0e-9", true},
+		{"0e-10", true},
+		{"100e-10", true}, // No integer at all, so the refusal is another.
 	} {
-		held := func(read string, err error, want bool) {
-			refusal, refused := errors.AsType[*number.ConstraintError](err)
-			if refused == want || refused && *refusal != tooLong {
-				t.Errorf("%s of %q: %v", read, c.text, err)
-			}
-		}
 		_, err := parser.ParseBigInt(c.text)
-		held("ParseBigInt", err, c.integer)
+		refusal, refused := errors.AsType[*number.ConstraintError](err)
+		if refused == c.integer || refused && *refusal != tooLong {
+			t.Errorf("ParseBigInt of %q: %v", c.text, err)
+		}
+		// The decimal of the same text is read, or is refused for its exponent alone.
 		_, err = parser.ParseDecimal(c.text)
-		held("ParseDecimal", err, c.decimal)
-		form := must(grammar.Parse(c.text))
-		if _, formErr := form.Decimal(); (formErr == nil) != c.decimal {
-			t.Errorf("the form of %q: %v", c.text, formErr)
+		refusal, refused = errors.AsType[*number.ConstraintError](err)
+		if c.text == "1e99999999" {
+			if !refused || *refusal != (number.ConstraintError{Constraint: number.ConstraintExponent}) {
+				t.Errorf("ParseDecimal of %q: %v", c.text, err)
+			}
+		} else if err != nil {
+			t.Errorf("ParseDecimal of %q: %v", c.text, err)
 		}
 	}
 }
@@ -703,13 +705,13 @@ func TestDecimalJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"price":null}`), &out); err != nil || out.Price.String() != "1.50" {
 		t.Errorf("a null changed %v, %v", out, err)
 	}
-	for _, text := range []string{`"1.50"`, `true`, `[1]`, `1e1024`} {
+	for _, text := range []string{`"1.50"`, `true`, `[1]`, `1e6145`} {
 		if err := json.Unmarshal([]byte(text), &out.Price); err == nil || out.Price.String() != "1.50" {
 			t.Errorf("%s: %v, %v", text, out.Price, err)
 		}
 	}
-	if err := json.Unmarshal([]byte("1e1023"), &out.Price); err != nil || out.Price.String() != "1e1023" {
-		t.Errorf("a value of 1,024 digits: %v, %v", out.Price, err)
+	if err := json.Unmarshal([]byte("1e6144"), &out.Price); err != nil || out.Price.String() != "1e6144" {
+		t.Errorf("a value of 6,145 digits written out: %v, %v", out.Price, err)
 	}
 	keys, err := json.Marshal(map[string]number.Decimal{"a": {}})
 	if err != nil || string(keys) != `{"a":0}` {
@@ -717,7 +719,8 @@ func TestDecimalJSON(t *testing.T) {
 	}
 }
 
-// A read holds 1,024 digits at most, and a write none.
+// A read holds a text to 1,024 code points and a value to decimal128's exponents, and a write
+// neither.
 func TestNotEveryDecimalReadsBack(t *testing.T) {
 	hexadecimal := must(number.NewParser(grammarOf(allSwitches, 1024), number.ParserOptions{}))
 	long := must(hexadecimal.ParseDecimal("0x" + strings.Repeat("f", 900)))
@@ -726,18 +729,31 @@ func TestNotEveryDecimalReadsBack(t *testing.T) {
 	}
 	for _, c := range []struct {
 		decimal number.Decimal
-		digits  bool
+		want    number.ConstraintError
 	}{
-		{number.NewDecimal(1, 1024), true},
-		{number.NewDecimal(1, -1024), true},
-		{long, false},
+		{number.NewDecimal(1, 6145), number.ConstraintError{Constraint: number.ConstraintExponent}},
+		{number.NewDecimal(1, -6177), number.ConstraintError{Constraint: number.ConstraintExponent}},
+		{number.NewDecimal(1, 1024), number.ConstraintError{}},
+		{number.NewDecimal(1, -6176), number.ConstraintError{}},
+		{number.NewDecimal(1, 6144), number.ConstraintError{}},
 	} {
 		var again number.Decimal
 		err := json.Unmarshal(must(json.Marshal(c.decimal)), &again)
-		want := number.ConstraintError{Constraint: number.ConstraintMaxLength, Limit: 1024, Digits: c.digits}
-		if refusal, ok := errors.AsType[*number.ConstraintError](err); !ok || *refusal != want {
-			t.Errorf("%.20s: got %v, want %v", c.decimal, err, &want)
+		refusal, refused := errors.AsType[*number.ConstraintError](err)
+		if c.want == (number.ConstraintError{}) {
+			if err != nil || again.Cmp(c.decimal) != 0 {
+				t.Errorf("%.20s: got %v, %v", c.decimal, again, err)
+			}
+		} else if !refused || *refusal != c.want {
+			t.Errorf("%.20s: got %v, want %v", c.decimal, err, &c.want)
 		}
+	}
+	// A text of more than 1,024 code points is refused for its length.
+	var again number.Decimal
+	err := json.Unmarshal([]byte(strings.Repeat("9", 1025)), &again)
+	want := number.ConstraintError{Constraint: number.ConstraintMaxLength, Limit: 1024}
+	if refusal, ok := errors.AsType[*number.ConstraintError](err); !ok || *refusal != want {
+		t.Errorf("got %v, want %v", err, &want)
 	}
 }
 
@@ -879,7 +895,8 @@ func longTexts() []string {
 		"1" + strings.Repeat("_0", 511),
 		"0." + strings.Repeat("0", 323) + "2470328229206232720" + sevens[:680],
 		"0." + strings.Repeat("0", 1021) + "1",
-		"1e1023", "1e-1023", "1e1024", "1e-1024", "1e308", "1e-99999999999999999999999",
+		"1e1023", "1e-1023", "1e1024", "1e-1024", "1e308", "1e6144", "9e6144", "1e-6176", "9e-6176",
+		"0e-9999", "1e6145", "1e-6177", "1e1000000000", "1e-1000000000", "1e-99999999999999999999999",
 		"1e700000000", "1e-700000000", "1e99999999999999999999999", "0e99999999999999999999999",
 		"0." + sevens[:500] + "e" + sevens[:500],
 		"0." + sevens[:500] + "e-" + sevens[:500],
@@ -950,5 +967,144 @@ func TestFarExponentsAreCompared(t *testing.T) {
 	far, near := number.NewDecimal(1, math.MaxInt32), number.NewDecimal(math.MaxInt64, math.MinInt32)
 	if far.Cmp(near) != 1 || near.Cmp(far) != -1 || far.Cmp(number.NewDecimal(10, math.MaxInt32-1)) != 0 {
 		t.Error("far exponents are compared wrongly")
+	}
+}
+
+// decimal128's range is read at its ends, and refused one past them, whatever the length.
+func TestDecimalExponentEnds(t *testing.T) {
+	parser := must(number.NewParser(grammarOf(allSwitches, 1024), number.ParserOptions{}))
+	nines := strings.Repeat("9", 40)
+	for _, c := range []struct {
+		text      string
+		unscaled  string
+		exponent  int32
+		exceeding bool
+	}{
+		{text: "1e6144", unscaled: "1", exponent: 6144},
+		{text: "-9.99e6144", unscaled: "-999", exponent: 6142},
+		{text: "10e6143", unscaled: "10", exponent: 6143},
+		{text: "1e-6176", unscaled: "1", exponent: -6176},
+		{text: "0.1e-6175", unscaled: "1", exponent: -6176},
+		{text: nines + "e-6215", unscaled: nines, exponent: -6215},
+		{text: "1e200", unscaled: "1", exponent: 200},
+		{text: "1e1024", unscaled: "1", exponent: 1024},
+		{text: "1e4932", unscaled: "1", exponent: 4932},
+		{text: "1e6145", exceeding: true},
+		{text: "-1e6145", exceeding: true},
+		{text: "10e6144", exceeding: true},
+		{text: "1e-6177", exceeding: true},
+		{text: "0.1e-6176", exceeding: true},
+		{text: nines + "e-6216", exceeding: true},
+		{text: nines + "e6106", exceeding: true},
+		{text: "1e9007199254740993", exceeding: true},
+		{text: "1e-9007199254740993", exceeding: true},
+		{text: "1e" + strings.Repeat("9", 500), exceeding: true},
+		{text: "1e-" + strings.Repeat("9", 500), exceeding: true},
+		// A zero is read whatever its exponent, its places held to 0 to 6,176.
+		{text: "0e6144", unscaled: "0", exponent: 0},
+		{text: "0e1000000000", unscaled: "0", exponent: 0},
+		{text: "0.00", unscaled: "0", exponent: -2},
+		{text: "0e-6176", unscaled: "0", exponent: -6176},
+		{text: "0e-6177", unscaled: "0", exponent: -6176},
+		{text: "-0.000e-9999", unscaled: "0", exponent: -6176},
+		{text: "0e-9223372036854775808", unscaled: "0", exponent: -6176},
+		{text: "0e-" + strings.Repeat("9", 500), unscaled: "0", exponent: -6176},
+	} {
+		d, err := parser.ParseDecimal(c.text)
+		form := must(grammarOf(allSwitches, 1024).Parse(c.text))
+		formValue, formErr := form.Decimal()
+		if c.exceeding {
+			refusal, ok := errors.AsType[*number.ConstraintError](err)
+			if !ok || *refusal != (number.ConstraintError{Constraint: number.ConstraintExponent}) {
+				t.Errorf("%.30q: got %v, %v", c.text, d, err)
+			}
+			if refusal, ok := errors.AsType[*number.ConstraintError](formErr); !ok || refusal.Constraint != number.ConstraintExponent {
+				t.Errorf("the form of %.30q: %v", c.text, formErr)
+			}
+			continue
+		}
+		if err != nil || d.Unscaled().String() != c.unscaled || d.Exponent() != c.exponent || formErr != nil || formValue.Cmp(d) != 0 {
+			t.Errorf("%.30q: got %v, %v", c.text, d, err)
+		}
+	}
+	// Under the default length too: it moves neither end.
+	for text, want := range map[string]bool{"1e200": true, "1e1024": true, "1e6144": true, "1e6145": false} {
+		_, err := number.Parser{}.ParseDecimal(text)
+		if (err == nil) != want {
+			t.Errorf("%s by default: %v", text, err)
+		}
+	}
+}
+
+// The exponent is judged after the length and the form, and before the bounds and the step.
+func TestDecimalExponentIsJudgedInOrder(t *testing.T) {
+	grammar := must(number.NewGrammar(number.GrammarOptions{MinLength: 3, MaxLength: 8}))
+	parser := must(number.NewParser(grammar, number.ParserOptions{
+		Min: new(number.NewDecimal(1, 0)), Max: new(number.NewDecimal(100, 0)),
+		MultipleOf: new(number.NewDecimal(5, 0)),
+	}))
+	constraint := func(text string) string {
+		_, err := parser.ParseDecimal(text)
+		if refusal, ok := errors.AsType[*number.ConstraintError](err); ok {
+			return string(refusal.Constraint)
+		}
+		if refusal, ok := errors.AsType[*number.ParseError](err); ok {
+			return fmt.Sprintf("%s at %d", refusal.Reason, refusal.Index)
+		}
+		return fmt.Sprint(err)
+	}
+	for text, want := range map[string]string{
+		"1e100000000": "MaxLength", // Eleven code points.
+		"1e":          "MinLength",
+		"1e6145":      "Exponent",
+		"-1e-6177":    "Exponent",
+		"9e-6176":     "Min",
+		"1e6144":      "Max",
+		"1.5e0":       "MultipleOf",
+		"0e-9999":     "Min",
+	} {
+		if got := constraint(text); got != want {
+			t.Errorf("%s: got %s, want %s", text, got, want)
+		}
+	}
+	// A text that is no number is refused for its form, whatever its exponent.
+	wide := must(number.NewParser(grammarOf(0, 128), number.ParserOptions{}))
+	for text, want := range map[string]number.ParseError{
+		"1e6145x": {Reason: number.ReasonCharacter, Index: 6},
+		"+1e6145": {Reason: number.ReasonCharacter, Index: 0},
+	} {
+		_, err := wide.ParseDecimal(text)
+		if refusal, ok := errors.AsType[*number.ParseError](err); !ok || *refusal != want {
+			t.Errorf("%s: got %v, want %v", text, err, want)
+		}
+	}
+}
+
+// A decimal's exponent is judged from the text, so one of any size costs what a short one does.
+func TestAFarExponentCostsNothing(t *testing.T) {
+	parser := must(number.NewParser(grammarOf(allSwitches, 1024), number.ParserOptions{}))
+	far := strings.Repeat("9", 500)
+	texts := []string{
+		"1e1000000000", "1e-1000000000", "1e9223372036854775807", "-1e-9223372036854775808",
+		"1e" + far, "1e-" + far, far + "e" + far, "0." + strings.Repeat("0", 400) + "1e" + far,
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	const runs = 1000
+	for range runs {
+		for _, text := range texts {
+			if _, err := parser.ParseDecimal(text); err == nil {
+				t.Fatalf("%.30q was read", text)
+			}
+		}
+	}
+	took := time.Since(start)
+	runtime.ReadMemStats(&after)
+	if took > 2*time.Second {
+		t.Errorf("takes %v", took)
+	}
+	if used := (after.TotalAlloc - before.TotalAlloc) / (runs * uint64(len(texts))); used > 2048 {
+		t.Errorf("a refusal allocates %d bytes", used)
 	}
 }

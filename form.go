@@ -93,8 +93,8 @@ func (f Form) Decimal() (Decimal, error) {
 		return Decimal{}, err
 	}
 	d := f.exact()
-	if err := f.admits(d); err != nil {
-		return Decimal{}, err
+	if d.exponentOutOfRange() {
+		return Decimal{}, &ConstraintError{Constraint: ConstraintExponent}
 	}
 	// A value outlives its text, and would keep the whole of a document that the text is a part of.
 	return Decimal{digits: strings.Clone(d.digits), exponent: d.exponent, negative: d.negative}, nil
@@ -110,8 +110,8 @@ func (f Form) finite() error {
 	return nil
 }
 
-// Whether a value has no more digits than the grammar allows. Those of a based integer are not
-// counted: its text alone is held to the limit.
+// Whether an integer has no more digits than the grammar allows, written out. Those of a based
+// integer are not counted: its text alone is held to the limit.
 func (f Form) admits(d Decimal) error {
 	if limit := orDefault(f.maxLength); f.parts.kind == KindFloat && d.length() > int64(limit) {
 		return &ConstraintError{ConstraintMaxLength, limit, true}
@@ -238,8 +238,9 @@ func (f Form) exact() Decimal {
 	}
 	d.digits = strings.TrimLeft(d.digits, "0")
 	if d.digits == "" {
-		// A zero keeps the places after its point, and neither a sign nor a power of ten above 0.
-		return Decimal{exponent: min(d.exponent, 0)}
+		// A zero keeps the places after its point, and neither a sign, nor a power of ten above 0,
+		// nor one below decimal128's, so that none is a figure farExponent has cut.
+		return Decimal{exponent: max(min(d.exponent, 0), -leastExponentMagnitude)}
 	}
 	return d
 }
