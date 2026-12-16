@@ -162,6 +162,18 @@ func (d Decimal) exponentOutOfRange() bool {
 	return leading < leastExponent || leading > greatestExponent
 }
 
+// exponentLimit is the refusal of a decimal whose leading digit is outside decimal128's powers of
+// ten, with the bound on the side it passed, and nil where it is not outside.
+func (d Decimal) exponentLimit() *LimitError {
+	if !d.exponentOutOfRange() {
+		return nil
+	}
+	if int64(len(d.digits))-1+d.exponent < leastExponent {
+		return &LimitError{Limit: LimitExponent, Bound: leastExponent, Index: -1}
+	}
+	return &LimitError{Limit: LimitExponent, Bound: greatestExponent, Index: -1}
+}
+
 // How many digits the number has when it is written out with no exponent, its sign and its point
 // aside.
 func (d Decimal) length() int64 {

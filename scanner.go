@@ -233,9 +233,9 @@ func (s *scanner[T]) magnitude() (span, bool) {
 // Why a text is refused where the scanner stopped.
 func (s *scanner[T]) refusal() error {
 	if s.pos == len(s.text) {
-		return &ParseError{ReasonEnd, s.pos}
+		return &SyntaxError{ReasonEnd, s.pos}
 	}
-	return &ParseError{ReasonCharacter, s.pos}
+	return &SyntaxError{ReasonCharacter, s.pos}
 }
 
 // The answer for a whole text, given whether the rule read is complete.

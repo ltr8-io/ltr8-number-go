@@ -67,7 +67,7 @@ func ExampleParser_ParseFloat64() {
 	fmt.Println(finite.ParseFloat64("1e-400"))
 	// Output:
 	// +Inf <nil>
-	// 0 number: value out of range at index 0
+	// 0 number: the value is past the greatest float, and RefuseOverflow is set
 	// 0 <nil>
 }
 
@@ -118,7 +118,7 @@ func ExampleGrammar_ParseRational() {
 func ExampleParseError() {
 	_, err := number.Parser{}.ParseInt64("1.5")
 
-	if refusal, ok := errors.AsType[*number.ParseError](err); ok {
+	if refusal, ok := errors.AsType[*number.SyntaxError](err); ok {
 		fmt.Println(refusal.Reason, refusal.Index)
 	}
 	// Output:
@@ -130,7 +130,7 @@ func ExampleConstraintError() {
 
 	_, err := number.Parser{}.ParseBigInt(digits)
 	if refusal, ok := errors.AsType[*number.ConstraintError](err); ok {
-		fmt.Println(refusal.Constraint, refusal.Limit)
+		fmt.Println(refusal.Constraint, refusal.Bound)
 	}
 
 	grammar, err := number.NewGrammar(number.GrammarOptions{MaxLength: 1000})

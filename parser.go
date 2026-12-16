@@ -214,7 +214,7 @@ func (p Parser) float(text string, hexFloat bool, bits int) (float64, error) {
 	}
 	value := f.round(bits)
 	if p.refuseOverflow && math.IsInf(value, 0) && f.Kind() != KindInfinity {
-		return 0, &ParseError{ReasonRange, 0}
+		return 0, &ConstraintError{Constraint: ConstraintRefuseOverflow, Bound: -1}
 	}
 	if err := p.check(f); err != nil {
 		return 0, err
@@ -224,7 +224,7 @@ func (p Parser) float(text string, hexFloat bool, bits int) (float64, error) {
 
 // ParseDecimal reads a number to its exact value. The power of ten of a value's leading digit is
 // from -6176 to 6144, IEEE 754 decimal128's with its subnormals, or the read is refused as
-// [ConstraintExponent]: by default "1e200", "1e1024" and "1e-6176" are read, and "1e6145" and
+// [LimitExponent]: by default "1e200", "1e1024" and "1e-6176" are read, and "1e6145" and
 // "1e-6177" refused. A zero is read whatever its exponent, which is held to -6176 to 0.
 func (p Parser) ParseDecimal(text string) (Decimal, error) {
 	f, err := p.grammar.Parse(text)
@@ -269,12 +269,12 @@ func (p Parser) check(f Form) error {
 	}
 	if b := p.bounds.lower; b != nil {
 		if o := order(b); isNaN || o < 0 || o == 0 && b.exclusive {
-			return &ConstraintError{Constraint: b.constraint}
+			return &ConstraintError{Constraint: b.constraint, Bound: -1}
 		}
 	}
 	if b := p.bounds.upper; b != nil {
 		if o := order(b); isNaN || o > 0 || o == 0 && b.exclusive {
-			return &ConstraintError{Constraint: b.constraint}
+			return &ConstraintError{Constraint: b.constraint, Bound: -1}
 		}
 	}
 	if step := p.bounds.step; step != nil {
@@ -287,7 +287,7 @@ func (p Parser) check(f Form) error {
 			multiple = decimal.isMultipleOf(*step)
 		}
 		if !multiple {
-			return &ConstraintError{Constraint: ConstraintMultipleOf}
+			return &ConstraintError{Constraint: ConstraintMultipleOf, Bound: -1}
 		}
 	}
 	return nil

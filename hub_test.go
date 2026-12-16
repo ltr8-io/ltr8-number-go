@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,32 @@ func parserFormat(options []string, reasons ...string) suiteFormat {
 	}
 }
 
+// withConstraint is a format that an option of its own refuses a text for.
+func withConstraint(format suiteFormat, constraint string) suiteFormat {
+	format.constraints = append(slices.Clone(format.constraints), constraint)
+	return format
+}
+
+// listedLimits are the refusals that the hub's README lists under "The limits", each a reason or a
+// constraint, with the formats it reads. A case refused for one is a *number.LimitError.
+var listedLimits = map[string][]string{}
+
+// readLimits reads the README's table of Refusal, Reads, What it holds and Bound.
+func readLimits(readme string) map[string][]string {
+	limits := map[string][]string{}
+	_, after, ok := strings.Cut(readme, "\n## The limits\n")
+	if !ok {
+		return limits
+	}
+	section, _, _ := strings.Cut(after, "\n## ")
+	for _, m := range regexp.MustCompile("(?m)^\\| `([A-Za-z_]+)` \\| ([^|]+) \\| [^|]+ \\| [^|]+ \\|$").FindAllStringSubmatch(section, -1) {
+		for _, name := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(m[2], -1) {
+			limits[m[1]] = append(limits[m[1]], name[1])
+		}
+	}
+	return limits
+}
+
 // A rule is no option, and holds whatever a case sets.
 func withRule(format suiteFormat, rule string) suiteFormat {
 	format.constraints = append(slices.Clone(format.constraints), rule)
@@ -55,10 +82,10 @@ var formats = map[string]suiteFormat{
 	"complex":       grammarFormat(lengthOptions...),
 	"int64":         parserFormat([]string{"allow_integral_decimals"}, "SPECIAL_VALUE", "DECIMAL", "RANGE"),
 	"integer":       parserFormat([]string{"allow_integral_decimals"}, "SPECIAL_VALUE", "DECIMAL"),
-	"binary64":      parserFormat([]string{"refuse_overflow"}, "RANGE"),
-	"binary32":      parserFormat([]string{"refuse_overflow"}, "RANGE"),
-	"hex-float":     parserFormat([]string{"refuse_overflow"}, "RANGE"),
-	"hex-float32":   parserFormat([]string{"refuse_overflow"}, "RANGE"),
+	"binary64":      withConstraint(parserFormat([]string{"refuse_overflow"}), "refuse_overflow"),
+	"binary32":      withConstraint(parserFormat([]string{"refuse_overflow"}), "refuse_overflow"),
+	"hex-float":     withConstraint(parserFormat([]string{"refuse_overflow"}), "refuse_overflow"),
+	"hex-float32":   withConstraint(parserFormat([]string{"refuse_overflow"}), "refuse_overflow"),
 	"decimal":       withRule(parserFormat(nil, "SPECIAL_VALUE"), "exponent"),
 	"binary64-text": {writes: true},
 }
@@ -91,6 +118,15 @@ func TestHub(t *testing.T) {
 	}
 	if !bytes.Contains(differences, []byte("\n| Go | `lone_surrogates`: ")) {
 		t.Error("the hub no longer lists what this port declares that it lacks, lone_surrogates")
+	}
+	readme, err := os.ReadFile(filepath.Join(hub, "conformance", "cases", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listedLimits = readLimits(string(readme))
+	want := map[string][]string{"exponent": {"decimal"}, "RANGE": {"int64"}}
+	if !maps.EqualFunc(listedLimits, want, slices.Equal) {
+		t.Errorf("the README's limits are %v, want %v", listedLimits, want)
 	}
 	cases, err := readSuite(hub, formats)
 	if err != nil {
@@ -269,6 +305,13 @@ func judge(c suiteCase, a answer) error {
 		}
 		return nil
 	}
+	if c.constraint != "" && slices.Contains(listedLimits[c.constraint], c.format) {
+		refusal, ok := errors.AsType[*number.LimitError](a.err)
+		if !ok || string(refusal.Limit) != strings.ToUpper(c.constraint) || refusal.Index != -1 || refusal.Bound == 0 {
+			return fmt.Errorf("got %v, %v, want a limit, %s", a.value, a.err, c.constraint)
+		}
+		return nil
+	}
 	if c.constraint != "" {
 		refusal, ok := errors.AsType[*number.ConstraintError](a.err)
 		if !ok || string(refusal.Constraint) != goName(c.constraint) {
@@ -276,7 +319,18 @@ func judge(c suiteCase, a answer) error {
 		}
 		return nil
 	}
-	refusal, ok := errors.AsType[*number.ParseError](a.err)
+	if slices.Contains(listedLimits[c.reason], c.format) {
+		refusal, ok := errors.AsType[*number.LimitError](a.err)
+		bound := int64(math.MaxInt64)
+		if strings.HasPrefix(c.text, "-") {
+			bound = math.MinInt64
+		}
+		if !ok || string(refusal.Limit) != c.reason || refusal.Index != c.index || refusal.Bound != bound {
+			return fmt.Errorf("got %v, %v, want a limit, %s at %d, bound %d", a.value, a.err, c.reason, c.index, bound)
+		}
+		return nil
+	}
+	refusal, ok := errors.AsType[*number.SyntaxError](a.err)
 	if !ok || string(refusal.Reason) != c.reason || refusal.Index != c.index {
 		return fmt.Errorf("got %v, %v, want %s at %d", a.value, a.err, c.reason, c.index)
 	}

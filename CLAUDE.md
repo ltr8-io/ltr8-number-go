@@ -132,9 +132,11 @@ Each is easy to break silently; the test that holds it is named.
   exponent is capped only far past every bound and its digits (`TestFarExponentsUnderABound`). A
   hexadecimal float is judged in powers of two, and is never made a `Decimal`
   (`TestFarBinaryExponentsUnderABound`).
+- **A refusal of a read is a `ParserError`, one of a syntax, a constraint and a limit**
+  (`TestAParserErrorIsOneOfThree`, `TestErrorsSayWhatIsWrong`).
 - **An exact decimal's size is its exponent, and an integer's is its digits written out.** A
   `Decimal` read holds the power of ten of a non-zero value's leading digit to decimal128's,
-  subnormals included, -6176 to 6144, as `ConstraintExponent`, which has no `Limit` and which no
+  subnormals included, -6176 to 6144, as `LimitExponent`, a `*LimitError` which no
   option moves. It is judged from the digits and the exponent before the value is made, after the
   length and the form and before the bounds (`TestDecimalExponentEnds`,
   `TestDecimalExponentIsJudgedInOrder`). A zero is read with an exponent of -6176 to 0. A

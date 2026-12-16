@@ -82,7 +82,7 @@ func (f Form) BigInt() (*big.Int, error) { return f.bigInt(false) }
 // is past the greatest.
 func (f Form) Float64() (float64, error) {
 	if f.parts.kind == "" {
-		return 0, &ParseError{ReasonEnd, 0}
+		return 0, &SyntaxError{ReasonEnd, 0}
 	}
 	return f.round(64), nil
 }
@@ -93,8 +93,8 @@ func (f Form) Decimal() (Decimal, error) {
 		return Decimal{}, err
 	}
 	d := f.exact()
-	if d.exponentOutOfRange() {
-		return Decimal{}, &ConstraintError{Constraint: ConstraintExponent}
+	if limit := d.exponentLimit(); limit != nil {
+		return Decimal{}, limit
 	}
 	// A value outlives its text, and would keep the whole of a document that the text is a part of.
 	return Decimal{digits: strings.Clone(d.digits), exponent: d.exponent, negative: d.negative}, nil
@@ -103,9 +103,9 @@ func (f Form) Decimal() (Decimal, error) {
 func (f Form) finite() error {
 	switch f.parts.kind {
 	case "":
-		return &ParseError{ReasonEnd, 0}
+		return &SyntaxError{ReasonEnd, 0}
 	case KindNaN, KindInfinity:
-		return &ParseError{ReasonSpecialValue, 0}
+		return &SyntaxError{ReasonSpecialValue, 0}
 	}
 	return nil
 }
@@ -133,7 +133,7 @@ func (f Form) int64(integralDecimals bool) (int64, error) {
 		// The 19 digits of the greatest int64, and a sign. No zero is written out before it is known
 		// that the value has no more.
 		if d.length() > 19 {
-			return 0, &ParseError{ReasonRange, 0}
+			return 0, rangeError(f.Sign() == "-")
 		}
 		value, err = strconv.ParseInt(string(d.appendInteger(make([]byte, 0, 20))), 10, 64)
 	} else {
@@ -141,7 +141,7 @@ func (f Form) int64(integralDecimals bool) (int64, error) {
 		value, err = strconv.ParseInt(f.text, 0, 64)
 	}
 	if err != nil {
-		return 0, &ParseError{ReasonRange, 0}
+		return 0, rangeError(f.Sign() == "-")
 	}
 	return value, nil
 }
@@ -190,7 +190,7 @@ func (f Form) integral(allowed bool) (Decimal, error) {
 	if f.Fraction() != "" {
 		index = f.parts.fraction.from - 1
 	}
-	return Decimal{}, &ParseError{ReasonDecimal, index}
+	return Decimal{}, &SyntaxError{ReasonDecimal, index}
 }
 
 // The nearest float64, or the nearest float32 in one, of any kind. It rounds once, to an infinity

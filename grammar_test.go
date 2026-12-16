@@ -3,6 +3,7 @@ package number_test
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"regexp"
 	"slices"
@@ -91,10 +92,10 @@ func TestShortTexts(t *testing.T) {
 	for switches := range 32 {
 		read := readers(grammarOf(switches, 0))
 		for name, production := range productions(switches) {
-			expect := func(text string, want *number.ParseError) {
+			expect := func(text string, want *number.SyntaxError) {
 				asked++
 				err := read[name](text)
-				refusal, _ := errors.AsType[*number.ParseError](err)
+				refusal, _ := errors.AsType[*number.SyntaxError](err)
 				if want == nil && err != nil || want != nil && (refusal == nil || *refusal != *want) {
 					t.Errorf("%s, switches %05b, %q: got %v, want %v", name, switches, text, err, want)
 				}
@@ -104,12 +105,12 @@ func TestShortTexts(t *testing.T) {
 				if production.MatchString(text) {
 					expect(text, nil)
 				} else {
-					expect(text, &number.ParseError{Reason: number.ReasonEnd, Index: len(text)})
+					expect(text, &number.SyntaxError{Reason: number.ReasonEnd, Index: len(text)})
 				}
 				for _, c := range alphabet {
 					longer := text + string(c)
 					if !begins(production, longer) {
-						want := &number.ParseError{Reason: number.ReasonCharacter, Index: len(text)}
+						want := &number.SyntaxError{Reason: number.ReasonCharacter, Index: len(text)}
 						expect(longer, want)
 						expect(longer+"1", want)
 					} else if len(longer) <= 3 {
@@ -161,7 +162,7 @@ func TestRandomTextsAgainstTheABNF(t *testing.T) {
 					}
 					continue
 				}
-				refusal, ok := errors.AsType[*number.ParseError](err)
+				refusal, ok := errors.AsType[*number.SyntaxError](err)
 				if !ok || !begins(production, text[:refusal.Index]) ||
 					(refusal.Reason == number.ReasonEnd) != (refusal.Index == len(text)) ||
 					refusal.Index < len(text) && begins(production, text[:refusal.Index+1]) {
@@ -194,10 +195,10 @@ func TestLength(t *testing.T) {
 	options := number.GrammarOptions{MinLength: 2, MaxLength: 4}
 	for name, read := range readers(must(number.NewGrammar(options))) {
 		for text, want := range map[string]number.ConstraintError{
-			"1":                    {Constraint: number.ConstraintMinLength, Limit: 2},
-			"":                     {Constraint: number.ConstraintMinLength, Limit: 2},
-			"xxxxx":                {Constraint: number.ConstraintMaxLength, Limit: 4},
-			"\u00e9\u00e91\u00e91": {Constraint: number.ConstraintMaxLength, Limit: 4},
+			"1":                    {Constraint: number.ConstraintMinLength, Bound: 2},
+			"":                     {Constraint: number.ConstraintMinLength, Bound: 2},
+			"xxxxx":                {Constraint: number.ConstraintMaxLength, Bound: 4},
+			"\u00e9\u00e91\u00e91": {Constraint: number.ConstraintMaxLength, Bound: 4},
 		} {
 			refusal, ok := errors.AsType[*number.ConstraintError](read(text))
 			if !ok || *refusal != want {
@@ -232,8 +233,8 @@ func TestBytesThatAreNoUTF8(t *testing.T) {
 		for name, read := range readers(grammarOf(allSwitches, 5)) {
 			for _, opening := range []string{"", "0", "-0"} {
 				err := read(opening + bad)
-				want := number.ParseError{Reason: number.ReasonCharacter, Index: len(opening)}
-				if refusal, ok := errors.AsType[*number.ParseError](err); !ok || *refusal != want {
+				want := number.SyntaxError{Reason: number.ReasonCharacter, Index: len(opening)}
+				if refusal, ok := errors.AsType[*number.SyntaxError](err); !ok || *refusal != want {
 					t.Errorf("%s of %q: got %v, want %v", name, opening+bad, err, &want)
 				}
 			}
@@ -260,13 +261,14 @@ func TestErrorsSayWhatIsWrong(t *testing.T) {
 		"number: unexpected end of text at index 2":                                           read("1."),
 		"number: decimal where an integer is wanted, at index 2":                              read("-1e3"),
 		"number: NaN or infinity where a finite number is wanted, at index 0":                 read(".nan"),
-		"number: value out of range at index 0":                                               float("1e999"),
+		"number: the value is past the greatest float, and RefuseOverflow is set":             float("1e999"),
+		"number: value out of range of an int64 at index 0":                                   &number.LimitError{Limit: number.LimitRange},
 		"number: value is refused by ExclusiveMax":                                            read("500"),
 		"number: text is shorter than MinLength, 1 code points":                               read(""),
 		"number: text is longer than MaxLength, 128 code points":                              read(strings.Repeat("1", 129)),
 		"number: the exponent of the value is outside the range of decimal128, -6176 to 6144": decimal("1e6145"),
 		"number: value is longer than MaxLength, 128 digits written out":                      bigInt("1e128"),
-		"number: LATER at index 7":                                                            &number.ParseError{Reason: "LATER", Index: 7},
+		"number: LATER at index 7":                                                            &number.SyntaxError{Reason: "LATER", Index: 7},
 	} {
 		if fmt.Sprint(err) != want {
 			t.Errorf("got %v, want %s", err, want)
@@ -277,9 +279,9 @@ func TestErrorsSayWhatIsWrong(t *testing.T) {
 // A refusal is found through what a caller wraps it in.
 func TestErrorsAreFoundByType(t *testing.T) {
 	_, err := number.Parser{}.ParseInt64("1.5")
-	var refusal *number.ParseError
+	var refusal *number.SyntaxError
 	if !errors.As(fmt.Errorf("line 3: %w", err), &refusal) ||
-		*refusal != (number.ParseError{Reason: number.ReasonDecimal, Index: 1}) {
+		*refusal != (number.SyntaxError{Reason: number.ReasonDecimal, Index: 1}) {
 		t.Errorf("got %v", refusal)
 	}
 }
@@ -313,12 +315,12 @@ func TestLengthIsCodePoints(t *testing.T) {
 				text := strings.Repeat(one.text, n)
 				err := read(text)
 				if points > limit {
-					if refusal, ok := errors.AsType[*number.ConstraintError](err); !ok || refusal.Constraint != want || refusal.Limit != limit {
+					if refusal, ok := errors.AsType[*number.ConstraintError](err); !ok || refusal.Constraint != want || refusal.Bound != limit {
 						t.Errorf("%s of %s %s the limit, %q: got %v, want a refusal for the length", reader, name, around, text, err)
 					}
 					continue
 				}
-				if refusal, ok := errors.AsType[*number.ParseError](err); !ok || refusal.Reason != number.ReasonCharacter || refusal.Index != 0 {
+				if refusal, ok := errors.AsType[*number.SyntaxError](err); !ok || refusal.Reason != number.ReasonCharacter || refusal.Index != 0 {
 					t.Errorf("%s of %s %s the limit, %q: got %v, want a character out of place at 0", reader, name, around, text, err)
 				}
 			}
@@ -327,12 +329,12 @@ func TestLengthIsCodePoints(t *testing.T) {
 				text := strings.Repeat(one.text, n)
 				err := read(text)
 				if points < limit {
-					if refusal, ok := errors.AsType[*number.ConstraintError](err); !ok || refusal.Constraint != number.ConstraintMinLength || refusal.Limit != limit {
+					if refusal, ok := errors.AsType[*number.ConstraintError](err); !ok || refusal.Constraint != number.ConstraintMinLength || refusal.Bound != limit {
 						t.Errorf("%s of %s %s the minimum, %q: got %v, want a refusal for the length", reader, name, around, text, err)
 					}
 					continue
 				}
-				if _, ok := errors.AsType[*number.ParseError](err); !ok {
+				if _, ok := errors.AsType[*number.SyntaxError](err); !ok {
 					t.Errorf("%s of %s %s the minimum, %q: got %v, want a refusal of the text", reader, name, around, text, err)
 				}
 			}
@@ -353,7 +355,7 @@ func TestTheDefaultAndTheUpperBoundAreInCodePoints(t *testing.T) {
 			if _, ok := errors.AsType[*number.ConstraintError](atLimit); ok {
 				t.Errorf("%d of %q are refused for their length: %v", limit, point, atLimit)
 			}
-			if refusal, ok := errors.AsType[*number.ConstraintError](overLimit); !ok || refusal.Limit != limit {
+			if refusal, ok := errors.AsType[*number.ConstraintError](overLimit); !ok || refusal.Bound != limit {
 				t.Errorf("%d of %q are not refused for their length: %v", limit+1, point, overLimit)
 			}
 		}
@@ -434,5 +436,51 @@ func TestARefusalHoldsNothingOfTheText(t *testing.T) {
 				t.Errorf("the message %q of %q holds %q", message, r.text, piece)
 			}
 		}
+	}
+}
+
+// Every refusal of a read is a ParserError of one of three types, and a limit holds its figure and
+// its index. RefuseOverflow is a constraint of its own name and not a limit.
+func TestAParserErrorIsOneOfThree(t *testing.T) {
+	parser := number.Parser{}
+	refuse, _ := number.NewParser(number.Grammar{}, number.ParserOptions{RefuseOverflow: true})
+	for _, tc := range []struct {
+		read func() error
+		want string
+	}{
+		{func() error { _, err := parser.ParseInt64("x"); return err }, "*number.SyntaxError"},
+		{func() error { _, err := parser.ParseInt64(strings.Repeat("1", 129)); return err }, "*number.ConstraintError"},
+		{func() error { _, err := refuse.ParseFloat64("1e999"); return err }, "*number.ConstraintError"},
+		{func() error { _, err := parser.ParseInt64("9223372036854775808"); return err }, "*number.LimitError"},
+		{func() error { _, err := parser.ParseDecimal("1e6145"); return err }, "*number.LimitError"},
+	} {
+		err := tc.read()
+		pe, ok := errors.AsType[number.ParserError](err)
+		if !ok || fmt.Sprintf("%T", pe) != tc.want {
+			t.Errorf("%v: %T, want %s", err, pe, tc.want)
+		}
+	}
+	for text, want := range map[string]number.LimitError{
+		"9223372036854775808":  {Limit: number.LimitRange, Bound: math.MaxInt64},
+		"-9223372036854775809": {Limit: number.LimitRange, Bound: math.MinInt64},
+	} {
+		_, err := parser.ParseInt64(text)
+		if got, ok := errors.AsType[*number.LimitError](err); !ok || *got != want {
+			t.Errorf("%q: %v, want %+v", text, err, want)
+		}
+	}
+	for text, want := range map[string]int{"1e-6177": -6176, "1e6145": 6144} {
+		_, err := parser.ParseDecimal(text)
+		if got, ok := errors.AsType[*number.LimitError](err); !ok || got.Bound != int64(want) || got.Index != -1 {
+			t.Errorf("%q: %v, want a bound of %d", text, err, want)
+		}
+	}
+	_, err := refuse.ParseFloat64("1e999")
+	if got, ok := errors.AsType[*number.ConstraintError](err); !ok || got.Constraint != number.ConstraintRefuseOverflow || got.Bound != -1 {
+		t.Errorf("%v", err)
+	}
+	_, err = parser.ParseInt64(strings.Repeat("1", 129))
+	if got, ok := errors.AsType[*number.ConstraintError](err); !ok || got.Bound != 128 {
+		t.Errorf("%v", err)
 	}
 }
