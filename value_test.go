@@ -85,13 +85,13 @@ func checkFloats(t *testing.T, text string, double func(number.Parser, string) (
 	if strings.HasPrefix(text, "-") && exact.Sign() == 0 {
 		nearest, nearestSingle = math.Copysign(0, -1), float32(math.Copysign(0, -1))
 	}
-	overflow := number.ParseError{Reason: number.ReasonRange}
+	overflow := number.ConstraintError{Constraint: number.ConstraintRefuseOverflow, Bound: -1}
 	got, err := double(plainFloats, text)
 	if err != nil || bits64(got) != bits64(nearest) {
 		t.Errorf("%q: got %v, %v, want %v", text, got, err, nearest)
 	}
 	finite, err := double(finiteFloats, text)
-	if refusal, ok := errors.AsType[*number.ParseError](err); math.IsInf(nearest, 0) {
+	if refusal, ok := errors.AsType[*number.ConstraintError](err); math.IsInf(nearest, 0) {
 		if !ok || *refusal != overflow || finite != 0 {
 			t.Errorf("%q: got %v, %v, want %v", text, finite, err, &overflow)
 		}
@@ -103,7 +103,7 @@ func checkFloats(t *testing.T, text string, double func(number.Parser, string) (
 		t.Errorf("%q: got the float32 %v, %v, want %v", text, gotSingle, err, nearestSingle)
 	}
 	finiteSingle, err := single(finiteFloats, text)
-	if refusal, ok := errors.AsType[*number.ParseError](err); math.IsInf(float64(nearestSingle), 0) {
+	if refusal, ok := errors.AsType[*number.ConstraintError](err); math.IsInf(float64(nearestSingle), 0) {
 		if !ok || *refusal != overflow || finiteSingle != 0 {
 			t.Errorf("%q: got the float32 %v, %v, want %v", text, finiteSingle, err, &overflow)
 		}
@@ -536,7 +536,7 @@ func TestNoValueIsBesideARefusal(t *testing.T) {
 func TestIntegersAreHeldToTheirDigits(t *testing.T) {
 	grammar := must(number.NewGrammar(number.GrammarOptions{MaxLength: 10}))
 	parser := must(number.NewParser(grammar, number.ParserOptions{AllowIntegralDecimals: true}))
-	tooLong := number.ConstraintError{Constraint: number.ConstraintMaxLength, Limit: 10, Digits: true}
+	tooLong := number.ConstraintError{Constraint: number.ConstraintMaxLength, Bound: 10, Digits: true}
 	for _, c := range []struct {
 		text    string
 		integer bool
@@ -559,9 +559,8 @@ func TestIntegersAreHeldToTheirDigits(t *testing.T) {
 		}
 		// The decimal of the same text is read, or is refused for its exponent alone.
 		_, err = parser.ParseDecimal(c.text)
-		refusal, refused = errors.AsType[*number.ConstraintError](err)
 		if c.text == "1e99999999" {
-			if !refused || *refusal != (number.ConstraintError{Constraint: number.ConstraintExponent}) {
+			if limit, ok := errors.AsType[*number.LimitError](err); !ok || *limit != (number.LimitError{Limit: number.LimitExponent, Bound: 6144, Index: -1}) {
 				t.Errorf("ParseDecimal of %q: %v", c.text, err)
 			}
 		} else if err != nil {
@@ -624,8 +623,8 @@ func TestZeroValues(t *testing.T) {
 		t.Errorf("the zero Form has a value: %d, %v, %v", i, b, v)
 	}
 	for _, err := range []error{asInt, asBig, asFloat, asDecimal} {
-		refusal, ok := errors.AsType[*number.ParseError](err)
-		if !ok || *refusal != (number.ParseError{Reason: number.ReasonEnd}) {
+		refusal, ok := errors.AsType[*number.SyntaxError](err)
+		if !ok || *refusal != (number.SyntaxError{Reason: number.ReasonEnd}) {
 			t.Errorf("the zero Form: %v", err)
 		}
 	}
@@ -729,18 +728,18 @@ func TestNotEveryDecimalReadsBack(t *testing.T) {
 	}
 	for _, c := range []struct {
 		decimal number.Decimal
-		want    number.ConstraintError
+		want    number.LimitError
 	}{
-		{number.NewDecimal(1, 6145), number.ConstraintError{Constraint: number.ConstraintExponent}},
-		{number.NewDecimal(1, -6177), number.ConstraintError{Constraint: number.ConstraintExponent}},
-		{number.NewDecimal(1, 1024), number.ConstraintError{}},
-		{number.NewDecimal(1, -6176), number.ConstraintError{}},
-		{number.NewDecimal(1, 6144), number.ConstraintError{}},
+		{number.NewDecimal(1, 6145), number.LimitError{Limit: number.LimitExponent, Bound: 6144, Index: -1}},
+		{number.NewDecimal(1, -6177), number.LimitError{Limit: number.LimitExponent, Bound: -6176, Index: -1}},
+		{number.NewDecimal(1, 1024), number.LimitError{}},
+		{number.NewDecimal(1, -6176), number.LimitError{}},
+		{number.NewDecimal(1, 6144), number.LimitError{}},
 	} {
 		var again number.Decimal
 		err := json.Unmarshal(must(json.Marshal(c.decimal)), &again)
-		refusal, refused := errors.AsType[*number.ConstraintError](err)
-		if c.want == (number.ConstraintError{}) {
+		refusal, refused := errors.AsType[*number.LimitError](err)
+		if c.want == (number.LimitError{}) {
 			if err != nil || again.Cmp(c.decimal) != 0 {
 				t.Errorf("%.20s: got %v, %v", c.decimal, again, err)
 			}
@@ -751,7 +750,7 @@ func TestNotEveryDecimalReadsBack(t *testing.T) {
 	// A text of more than 1,024 code points is refused for its length.
 	var again number.Decimal
 	err := json.Unmarshal([]byte(strings.Repeat("9", 1025)), &again)
-	want := number.ConstraintError{Constraint: number.ConstraintMaxLength, Limit: 1024}
+	want := number.ConstraintError{Constraint: number.ConstraintMaxLength, Bound: 1024}
 	if refusal, ok := errors.AsType[*number.ConstraintError](err); !ok || *refusal != want {
 		t.Errorf("got %v, want %v", err, &want)
 	}
@@ -766,8 +765,8 @@ func TestDecimalFromText(t *testing.T) {
 	for text, index := range map[string]int{
 		"+5": 0, ".5": 0, "1_0": 1, "0x1": 1, ".nan": 0, " 5": 0, "5 ": 1, "null": 0,
 	} {
-		refusal, ok := errors.AsType[*number.ParseError](d.UnmarshalText([]byte(text)))
-		if !ok || *refusal != (number.ParseError{Reason: number.ReasonCharacter, Index: index}) {
+		refusal, ok := errors.AsType[*number.SyntaxError](d.UnmarshalText([]byte(text)))
+		if !ok || *refusal != (number.SyntaxError{Reason: number.ReasonCharacter, Index: index}) {
 			t.Errorf("%q: got %v, want %s at %d", text, refusal, number.ReasonCharacter, index)
 		}
 		if d.String() != "-1.50" {
@@ -1014,11 +1013,12 @@ func TestDecimalExponentEnds(t *testing.T) {
 		form := must(grammarOf(allSwitches, 1024).Parse(c.text))
 		formValue, formErr := form.Decimal()
 		if c.exceeding {
-			refusal, ok := errors.AsType[*number.ConstraintError](err)
-			if !ok || *refusal != (number.ConstraintError{Constraint: number.ConstraintExponent}) {
+			refusal, ok := errors.AsType[*number.LimitError](err)
+			if !ok || refusal.Limit != number.LimitExponent || refusal.Index != -1 ||
+				refusal.Bound != 6144 && refusal.Bound != -6176 {
 				t.Errorf("%.30q: got %v, %v", c.text, d, err)
 			}
-			if refusal, ok := errors.AsType[*number.ConstraintError](formErr); !ok || refusal.Constraint != number.ConstraintExponent {
+			if refusal, ok := errors.AsType[*number.LimitError](formErr); !ok || refusal.Limit != number.LimitExponent {
 				t.Errorf("the form of %.30q: %v", c.text, formErr)
 			}
 			continue
@@ -1048,7 +1048,10 @@ func TestDecimalExponentIsJudgedInOrder(t *testing.T) {
 		if refusal, ok := errors.AsType[*number.ConstraintError](err); ok {
 			return string(refusal.Constraint)
 		}
-		if refusal, ok := errors.AsType[*number.ParseError](err); ok {
+		if refusal, ok := errors.AsType[*number.LimitError](err); ok {
+			return string(refusal.Limit)
+		}
+		if refusal, ok := errors.AsType[*number.SyntaxError](err); ok {
 			return fmt.Sprintf("%s at %d", refusal.Reason, refusal.Index)
 		}
 		return fmt.Sprint(err)
@@ -1056,8 +1059,8 @@ func TestDecimalExponentIsJudgedInOrder(t *testing.T) {
 	for text, want := range map[string]string{
 		"1e100000000": "MaxLength", // Eleven code points.
 		"1e":          "MinLength",
-		"1e6145":      "Exponent",
-		"-1e-6177":    "Exponent",
+		"1e6145":      "EXPONENT",
+		"-1e-6177":    "EXPONENT",
 		"9e-6176":     "Min",
 		"1e6144":      "Max",
 		"1.5e0":       "MultipleOf",
@@ -1069,12 +1072,12 @@ func TestDecimalExponentIsJudgedInOrder(t *testing.T) {
 	}
 	// A text that is no number is refused for its form, whatever its exponent.
 	wide := must(number.NewParser(grammarOf(0, 128), number.ParserOptions{}))
-	for text, want := range map[string]number.ParseError{
+	for text, want := range map[string]number.SyntaxError{
 		"1e6145x": {Reason: number.ReasonCharacter, Index: 6},
 		"+1e6145": {Reason: number.ReasonCharacter, Index: 0},
 	} {
 		_, err := wide.ParseDecimal(text)
-		if refusal, ok := errors.AsType[*number.ParseError](err); !ok || *refusal != want {
+		if refusal, ok := errors.AsType[*number.SyntaxError](err); !ok || *refusal != want {
 			t.Errorf("%s: got %v, want %v", text, err, want)
 		}
 	}

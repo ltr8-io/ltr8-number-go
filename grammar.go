@@ -43,7 +43,7 @@ type GrammarOptions struct {
 //
 // Every read but [Grammar.Scan] refuses a text whose length the grammar does not admit, with a
 // [*ConstraintError], before it reads any of it. A text that is not of the form asked for is a
-// [*ParseError], whose index is the end of the longest part of the text that some text of the form
+// [*SyntaxError], whose index is the end of the longest part of the text that some text of the form
 // begins with.
 type Grammar struct {
 	_       [0]func() // Two that behave alike may differ: a MaxLength of 128 is one not set.

@@ -214,7 +214,7 @@ func (p Parser) float(text string, hexFloat bool, bits int) (float64, error) {
 	}
 	value := f.round(bits)
 	if p.refuseOverflow && math.IsInf(value, 0) && f.Kind() != KindInfinity {
-		return 0, &ParseError{ReasonRange, 0}
+		return 0, &ConstraintError{Constraint: ConstraintRefuseOverflow, Bound: -1}
 	}
 	if err := p.check(f); err != nil {
 		return 0, err
@@ -269,12 +269,12 @@ func (p Parser) check(f Form) error {
 	}
 	if b := p.bounds.lower; b != nil {
 		if o := order(b); isNaN || o < 0 || o == 0 && b.exclusive {
-			return &ConstraintError{Constraint: b.constraint}
+			return &ConstraintError{Constraint: b.constraint, Bound: -1}
 		}
 	}
 	if b := p.bounds.upper; b != nil {
 		if o := order(b); isNaN || o > 0 || o == 0 && b.exclusive {
-			return &ConstraintError{Constraint: b.constraint}
+			return &ConstraintError{Constraint: b.constraint, Bound: -1}
 		}
 	}
 	if step := p.bounds.step; step != nil {
@@ -287,7 +287,7 @@ func (p Parser) check(f Form) error {
 			multiple = decimal.isMultipleOf(*step)
 		}
 		if !multiple {
-			return &ConstraintError{Constraint: ConstraintMultipleOf}
+			return &ConstraintError{Constraint: ConstraintMultipleOf, Bound: -1}
 		}
 	}
 	return nil

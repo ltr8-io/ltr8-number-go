@@ -5,6 +5,20 @@ port; its patch is this port's own.
 
 ## Unreleased
 
+- Changed: a value past a limit no option moves is refused as a `*LimitError`, which holds the
+  `Limit`, its `Bound` as an `int64` and its `Index`. `LimitRange` is an `int64` that does not hold
+  the value, which was `ReasonRange`, and `LimitExponent` is a decimal past decimal128's powers of
+  ten, which was `ConstraintExponent`, with an index of -1. `ReasonRange` and `ConstraintExponent`
+  are gone. A switch over the kinds of refusal keeps a default arm. (`Refs ltr8-io/ltr8-number#59`)
+- Changed: a float that rounds to an infinity with `RefuseOverflow` set is refused as the constraint
+  `ConstraintRefuseOverflow`, with a `Bound` of -1, and no longer as `ReasonRange`. (`Refs
+  ltr8-io/ltr8-number#59`)
+- Changed: `*ParseError` is `*SyntaxError`, and `ConstraintError.Limit` is `Bound`, the figure a
+  length was held to, -1 for any other constraint. `ParserError` is an interface that
+  `*SyntaxError`, `*ConstraintError` and `*LimitError` alone implement, the target of `errors.As`
+  for any. The conformance suite is pinned to the hub's `main` of 2026-12-16, whose cases refuse
+  overflow as `refuse_overflow` and whose README lists the two limits. (`Refs
+  ltr8-io/ltr8-number#59`)
 An exact decimal is bounded by IEEE 754 decimal128's exponents, not by its digits written out
 (ltr8-io/ltr8-number#50). A caller that switches over `Constraint` adds a case for the new one; one
 that relied on `ParseDecimal` refusing a value of many digits written out bounds the value itself.
@@ -25,10 +39,10 @@ that relied on `ParseDecimal` refusing a value of many digits written out bounds
   `MinLength` and `MaxLength` keep their figures, 128 by default and 1,024 at most, and the messages
   of a `*ConstraintError` say "code points". A text of 100 two-byte characters, over the limit
   before, is within it now. Each maximal subpart of ill-formed UTF-8 counts one code point, so
-  `E2 82` is one. `*ParseError.Index` still counts bytes
+  `E2 82` is one. `*SyntaxError.Index` still counts bytes
   ([#41](https://github.com/ltr8-io/ltr8-number/issues/41)).
 - Added: the module depends on `ltr8.io/unicode-units` v1.0.0, for the count.
-- Changed: the messages of a `*ParseError` of `ReasonSpecialValue` and of `ReasonRange` state the
+- Changed: the messages of a `*SyntaxError` of `ReasonSpecialValue` and of `ReasonRange` state the
   index, as the others do: `number: value out of range at index 0`
   ([#45](https://github.com/ltr8-io/ltr8-number/issues/45)).
 - Added: a number's text read in full, against a grammar the caller sets, from the `number` of RFC

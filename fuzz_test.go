@@ -171,13 +171,18 @@ func checkRefusal(t *testing.T, name, text string, err error) {
 	if err == nil {
 		return
 	}
-	if refusal, ok := errors.AsType[*number.ParseError](err); ok {
+	if refusal, ok := errors.AsType[*number.SyntaxError](err); ok {
 		atEnd := refusal.Index == len(text)
 		if refusal.Index < 0 || refusal.Index > len(text) || (refusal.Reason == number.ReasonEnd) != atEnd {
 			t.Fatalf("%s: %v, of a text of %d bytes", name, err, len(text))
 		}
 	} else if _, ok := errors.AsType[*number.ConstraintError](err); !ok {
-		t.Fatalf("%s: an error of another type: %v", name, err)
+		if _, ok := errors.AsType[*number.LimitError](err); !ok {
+			t.Fatalf("%s: an error of another type: %v", name, err)
+		}
+	}
+	if _, ok := errors.AsType[number.ParserError](err); !ok {
+		t.Fatalf("%s: a refusal that is no ParserError: %v", name, err)
 	}
 	if len(text) > 8 && strings.Contains(err.Error(), text) {
 		t.Fatalf("%s: the error holds the text: %v", name, err)
