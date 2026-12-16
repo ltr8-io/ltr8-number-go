@@ -10,8 +10,9 @@ and the special values `.nan` and `.inf` of the core schema of
 [YAML 1.2.2](https://yaml.org/spec/1.2.2/).
 
 It is the Go port of the ltr8-number project, one library in several languages, whose hub is
-[ltr8-io/ltr8-number](https://github.com/ltr8-io/ltr8-number). The documentation of the ltr8
-libraries is published at https://ltr8.io.
+[ltr8-io/ltr8-number](https://github.com/ltr8-io/ltr8-number). This port's page is
+https://ltr8.io/number/go/. The documentation of the ltr8 libraries is published at
+https://ltr8.io.
 
 Nothing is released yet.
 
