@@ -259,8 +259,9 @@ refused as `1e6145` is. A zero is read whatever its exponent, which is held to -
 read as 0, `0.00` keeps its two places, and `0e-9999` has an exponent of -6176. The range bounds
 what a program can do with a value: the sum of `9e6144` and `9e-6176` has 12,321 digits.
 
-These limits are this library's and no standard's, but for the exponent's, which is decimal128's. Every integer of 256 bits fits the default, in
-decimal or hexadecimal, with the usual separators. A grammar takes a longer text, up to 1,024:
+These limits are this library's and no standard's, but for the exponent's, which is decimal128's.
+Every integer of 256 bits fits the default, in decimal or hexadecimal, with the usual separators. A
+grammar takes a longer text, up to 1,024:
 
 ```go
 digits := strings.Repeat("9", 617) // as many as an integer of 2,048 bits
