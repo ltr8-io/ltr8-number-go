@@ -233,11 +233,11 @@ it another way, or reads it with another reader.
 | `LimitRange`, `RANGE` | a value an `int64` does not hold | `math.MinInt64` or `math.MaxInt64`, by the sign; its index is the number's first byte |
 | `LimitExponent`, `EXPONENT` | a decimal whose leading digit's power of ten is outside decimal128's | -6176 or 6144, by the side; its index is -1 |
 
-A value that rounds to an infinity, with `RefuseOverflow` set, is refused as `ConstraintRefuseOverflow`
-and no limit: the caller turns the option off. A grammar refuses with the first two reasons only. A
-minor version may add a reason, a constraint, a limit or a kind of refusal; a caller that matches
-every one keeps a default arm. An error holds nothing
-of the text, so it is safe to log. No text panics.
+A value that rounds to an infinity, with `RefuseOverflow` set, is refused as
+`ConstraintRefuseOverflow` and no limit: the caller turns the option off. A grammar refuses with the
+first two reasons only. A minor version may add a reason, a constraint, a limit or a kind of
+refusal; a caller that matches every one keeps a default arm. An error holds nothing of the text, so
+it is safe to log. No text panics.
 
 ```go
 _, err := number.Parser{}.ParseInt64("1.5")
@@ -262,14 +262,14 @@ held to the length of the text alone.
 
 A `Decimal` is held to a size instead, IEEE 754 decimal128's exponents. The power of ten of a
 value's leading digit lies from -6176 to 6144, subnormals included, and a value past either end is
-refused with a `*LimitError` of `LimitExponent`, whatever the length. So `1e200`, `1e1024` and `1e-6176` are read
-at the default length, and `1e6145` and `1e-6177` are not. `LimitExponent` is a rule of the format
-and no option, so `MaxLength` does not move it. It
-is judged from the text's digits and exponent, before the value is made, after the length and the
-form and before the bounds and the step, so an exponent of any size costs nothing: `1e1000000000` is
-refused as `1e6145` is. A zero is read whatever its exponent, which is held to -6176 to 0: `0e9` is
-read as 0, `0.00` keeps its two places, and `0e-9999` has an exponent of -6176. The range bounds
-what a program can do with a value: the sum of `9e6144` and `9e-6176` has 12,321 digits.
+refused with a `*LimitError` of `LimitExponent`, whatever the length. So `1e200`, `1e1024` and
+`1e-6176` are read at the default length, and `1e6145` and `1e-6177` are not. `LimitExponent` is a
+rule of the format and no option, so `MaxLength` does not move it. It is judged from the text's
+digits and exponent, before the value is made, after the length and the form and before the bounds
+and the step, so an exponent of any size costs nothing: `1e1000000000` is refused as `1e6145` is. A
+zero is read whatever its exponent, which is held to -6176 to 0: `0e9` is read as 0, `0.00` keeps
+its two places, and `0e-9999` has an exponent of -6176. The range bounds what a program can do with
+a value: the sum of `9e6144` and `9e-6176` has 12,321 digits.
 
 These limits are this library's and no standard's, but for the exponent's, which is decimal128's.
 Every integer of 256 bits fits the default, in decimal or hexadecimal, with the usual separators. A

@@ -29,7 +29,7 @@ type GrammarOptions struct {
 	// MaxLength is the greatest length of a text, in code points. It is also the most digits that a
 	// text with an exponent may have when it is written out without it, where it is read to a
 	// [math/big.Int]. A [Decimal] is held to the exponent of its leading digit instead
-	// ([ConstraintExponent]). It is at most [MaxLengthLimit]. A 0 is not set, and means
+	// ([LimitExponent]). It is at most [MaxLengthLimit]. A 0 is not set, and means
 	// [DefaultMaxLength].
 	MaxLength int
 

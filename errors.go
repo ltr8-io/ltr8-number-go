@@ -67,7 +67,8 @@ const (
 type ConstraintError struct {
 	Constraint Constraint
 	// Bound is the length that ConstraintMinLength or ConstraintMaxLength allows, and -1 for any
-	// other constraint. It is the option's figure and nothing of the text.
+	// other constraint. It is the option's figure and nothing of the text. A caller that builds the
+	// error sets Bound, since Go's zero value is 0, and -1 means none.
 	Bound int
 	// Digits is whether Bound counts the digits of an integer's value written out, and not the code
 	// points of the text. "1e128" is five code points and 129 digits.
