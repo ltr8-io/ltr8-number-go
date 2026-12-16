@@ -5,51 +5,42 @@ port; its patch is this port's own.
 
 ## Unreleased
 
-- Changed: a value past a limit no option moves is refused as a `*LimitError`, which holds the
-  `Limit`, its `Bound` as an `int64` and its `Index`. `LimitRange` is an `int64` that does not hold
-  the value, which was `ReasonRange`, and `LimitExponent` is a decimal past decimal128's powers of
-  ten, which was `ConstraintExponent`, with an index of -1. `ReasonRange` and `ConstraintExponent`
-  are gone. A switch over the kinds of refusal keeps a default arm. (`Refs ltr8-io/ltr8-number#59`)
-- Changed: a float that rounds to an infinity with `RefuseOverflow` set is refused as the constraint
-  `ConstraintRefuseOverflow`, with a `Bound` of -1, and no longer as `ReasonRange`. (`Refs
-  ltr8-io/ltr8-number#59`)
-- Changed: `*ParseError` is `*SyntaxError`, and `ConstraintError.Limit` is `Bound`, the figure a
-  length was held to, -1 for any other constraint. `ParserError` is an interface that
-  `*SyntaxError`, `*ConstraintError` and `*LimitError` alone implement, the target of `errors.As`
-  for any. The conformance suite is pinned to the hub's `main` of 2026-12-16, whose cases refuse
-  overflow as `refuse_overflow` and whose README lists the two limits. (`Refs
-  ltr8-io/ltr8-number#59`)
-An exact decimal is bounded by IEEE 754 decimal128's exponents, not by its digits written out
-(ltr8-io/ltr8-number#50). A caller that switches over `Constraint` adds a case for the new one; one
-that relied on `ParseDecimal` refusing a value of many digits written out bounds the value itself.
+The first release (ltr8-io/ltr8-number#24). It reads a number's text in full, against a grammar the
+caller sets, from the `number` of RFC 8259 to wider forms other standards define, and gives its
+form as written and its exact value. It needs Go 1.26 or later, and depends on
+`ltr8.io/unicode-units` v1.0.0 alone, by which it counts a text's code points.
 
-- Added: `LimitExponent`, which a `*LimitError` names when a `Decimal` is read whose value is not
-  zero and whose leading digit's power of ten is outside -6176 to 6144, subnormals included. Its
-  `Bound` is -6176 or 6144 and no option moves it. It is judged from the text's digits and
-  exponent, so `1e1000000000` is refused as `1e6145` is, after `MaxLength` and before `Min`.
-- Changed: `Parser.ParseDecimal` and `Form.Decimal` no longer hold `MaxLength` on the value's digits
-  written out. `1e200`, `1e1024` and `1e-6176` are read at the default length, and `1e6145` and
-  `1e-6177` are refused as `LimitExponent`. A zero is read whatever its exponent, which is held
-  to -6176 to 0: `0e-9999` has an exponent of -6176. `ParseBigInt` keeps `MaxLength` on its digits
-  written out, so `Digits` is of an integer alone and `1e128` is still refused there.
-- Changed: `Decimal.UnmarshalText` and `UnmarshalJSON` read `1e1024`, which they refused, and refuse
-  `1e6145`.
-
-- Changed: a text's length counts code points, as every port's does, where it counted bytes.
-  `MinLength` and `MaxLength` keep their figures, 128 by default and 1,024 at most, and the messages
-  of a `*ConstraintError` say "code points". A text of 100 two-byte characters, over the limit
-  before, is within it now. Each maximal subpart of ill-formed UTF-8 counts one code point, so
-  `E2 82` is one. `*SyntaxError.Index` still counts bytes
-  ([#41](https://github.com/ltr8-io/ltr8-number/issues/41)).
-- Added: the module depends on `ltr8.io/unicode-units` v1.0.0, for the count.
-- Changed: the messages of a `*SyntaxError` of `ReasonSpecialValue` and of `ReasonRange` state the
-  index, as the others do: `number: value out of range at index 0`
-  ([#45](https://github.com/ltr8-io/ltr8-number/issues/45)).
-- Added: a number's text read in full, against a grammar the caller sets, from the `number` of RFC
-  8259 to wider forms other standards define. It gives the form as written, and the value as an
-  `int64`, a `*big.Int`, an exact `Decimal`, or the nearest `float64` or `float32`, held to bounds
-  and a step.
-- Added: a hexadecimal float, `0x1.8p3`, read to the nearest `float64` or `float32`, held to the
-  same bounds and step.
-- Added: `RefuseOverflow`, for the four reads of a float. Without it, a number past the greatest
-  float is read as an infinity.
+- `NewGrammar(GrammarOptions{...})` makes a grammar of five switches, each off until set:
+  `AllowPlusSign`, `AllowLeadingPoint`, `AllowSeparators`, `AllowRadixPrefixes` and
+  `AllowSpecialValues`. The zero `Grammar` reads exactly RFC 8259's `number`. A grammar reads a
+  `number` to its `Form` (`Parse`, `Valid`), a `RationalForm` (`ParseRational`) and a
+  `ComplexForm` (`ParseComplex`), and answers where the number that opens a text ends (`Scan`, and
+  `ScanBytes` of a `[]byte`). A text is a `string`, and an index counts its bytes.
+- A text is held to `MinLength` and `MaxLength`, in code points, before it is read:
+  `DefaultMaxLength`, 128, unless the grammar sets another, and `MaxLengthLimit`, 1,024, at most. A
+  `MaxLength` of 0 is one not set. A scan is held to neither.
+- `NewParser(grammar, ParserOptions{...})` makes a parser, and the zero `Parser` is one of no
+  option. It reads a text to an `int64` (`ParseInt64`), a `*big.Int` (`ParseBigInt`), the nearest
+  `float64` or `float32` (`ParseFloat64`, `ParseFloat32`), a hexadecimal float to either
+  (`ParseHexFloat`, `ParseHexFloat32`), and an exact `Decimal` with its digits as written
+  (`ParseDecimal`). A float is rounded once from the exact value, ties to even, and may be an
+  infinity or a zero.
+- The parser's options: `AllowIntegralDecimals`, which reads `1.0` and `1e3` as integers;
+  `RefuseOverflow`, which refuses a finite text that rounds to an infinity; and `Min`,
+  `ExclusiveMin`, `Max`, `ExclusiveMax` and `MultipleOf`, each a `*Decimal`, each judging the
+  exact value the text writes.
+- `ParseBigInt` holds `MaxLength` on its value's digits written out too. `ParseDecimal` holds the
+  power of ten of a value's leading digit to IEEE 754 decimal128's, -6176 to 6144, subnormals
+  included, and reads a zero whatever its exponent, which is held to -6176 to 0.
+- A refusal is a `ParserError`, which `*SyntaxError`, `*ConstraintError` and `*LimitError` alone
+  implement: a `*SyntaxError` has a `Reason`, `ReasonCharacter`, `ReasonEnd`, `ReasonDecimal` or
+  `ReasonSpecialValue`, and an `Index`; a `*ConstraintError` has the `Constraint` broken, the
+  `Bound` of a length or -1, and `Digits` where it counts an integer's; and a `*LimitError` has the
+  `Limit`, `LimitExponent` or `LimitRange`, its `Bound` and an `Index`, or -1. A message holds
+  nothing of the text.
+- A `Form` reads on to a value (`Int64`, `BigInt`, `Float64`, `Decimal`), and a `RationalForm` to a
+  `*big.Rat` (`Rat`). `Form.Decimal` refuses an exponent past decimal128's as `ParseDecimal` does.
+- `Decimal`, made by `NewDecimal` or `NewDecimalFromBigInt`, is exact and never changes. `Cmp`
+  orders two, `String` and `MarshalText` write one as RFC 8259's number, `MarshalJSON` as a JSON
+  number, and `UnmarshalText` and `UnmarshalJSON` read one under a `MaxLength` of 1,024.
+  `FormatFloat64` writes a `float64` as a token the grammar reads.
