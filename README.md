@@ -318,9 +318,7 @@ A bound or a `MultipleOf` has at most 1,024 digits, and a power of ten of -8,192
 ## Requirements
 
 Go 1.26 or later, and one module beside the standard library: `ltr8.io/unicode-units` v1.0.1, which
-counts a text's code points against a limit. Until the proxy is asked for this module, every `go` command here sets
-`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*`, so that Go reads the module from GitHub and asks no
-proxy.
+counts a text's code points against a limit.
 
 ## Building
 
