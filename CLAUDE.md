@@ -87,13 +87,11 @@ line. CI is matched to the head commit: `gh run list --commit "$(git rev-parse H
 
 ## Releasing
 
-A release waits for the owner's word, and the tag is the release: in Go a tag `vX.Y.Z` is public
-and lasting the moment it is pushed, there is no registry to hold it for a review, and Go's module
-proxy keeps for good the first copy it is asked for. So no tag is made here before that word, and
-nothing asks the proxy or pkg.go.dev for this module: no `go get`, `go install` or `go list -m` of
-its path. `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` is set in every command, and stays until the
-standards' setup notes take it out. A minor or major version is tagged only when every port of the
-project is ready to release it; a patch when this port is ready itself.
+A release waits for the owner's word, and the tag is the release: in Go a tag `vX.Y.Z` is public and
+lasting the moment it is pushed, there is no registry to hold it for a review, and Go's module proxy
+keeps for good the first copy it is asked for. So no tag is made here before that word. A minor or
+major version is tagged only when every port of the project is ready to release it; a patch when
+this port is ready itself.
 
 1. A pull request, `release/<version>`, gives `CHANGELOG.md`'s `## Unreleased` section its version
    and day, and takes from the README that nothing is released, with the `go get ltr8.io/number`
@@ -105,8 +103,7 @@ project is ready to release it; a patch when this port is ready itself.
    act. A tag is never moved or used again.
 4. After the tag, the proxy is asked once, `GOPROXY=proxy.golang.org go list -m
    ltr8.io/number@v<version>`, which lists the version and brings it to pkg.go.dev.
-   `docs/port-setup.md` of ltr8-io-standards, under Go, Release, lists the rest, `GOPRIVATE`
-   leaving CI and this file among it.
+   `docs/port-setup.md` of ltr8-io-standards, under Go, Release, lists the rest.
 
 ## Conventions
 
