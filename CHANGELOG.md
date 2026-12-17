@@ -3,12 +3,12 @@
 What each version of `ltr8.io/number` changed. Its `MAJOR.MINOR` is the project's, the same in every
 port; its patch is this port's own.
 
-## Unreleased
+## 1.0.0 - 2026-12-17
 
 The first release (ltr8-io/ltr8-number#24). It reads a number's text in full, against a grammar the
 caller sets, from the `number` of RFC 8259 to wider forms other standards define, and gives its
 form as written and its exact value. It needs Go 1.26 or later, and depends on
-`ltr8.io/unicode-units` v1.0.0 alone, by which it counts a text's code points.
+`ltr8.io/unicode-units` v1.0.1 alone, by which it counts a text's code points.
 
 - `NewGrammar(GrammarOptions{...})` makes a grammar of five switches, each off until set:
   `AllowPlusSign`, `AllowLeadingPoint`, `AllowSeparators`, `AllowRadixPrefixes` and

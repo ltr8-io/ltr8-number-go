@@ -109,7 +109,7 @@ release it; a patch when this port is ready itself.
 
 ## Conventions
 
-- One dependency, `ltr8.io/unicode-units` v1.0.0, and none for the tests. No `unsafe`.
+- One dependency, `ltr8.io/unicode-units` v1.0.1, and none for the tests. No `unsafe`.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
   "no longer". An edit deletes the comments it makes untrue. A doc comment of the public surface is
   the one place a comment says what.
