@@ -146,6 +146,7 @@ func (h *Hub) run(figures, whole bool, only func(*Case) bool) *Line {
 		l.faults = append(l.faults, h.exportFaults(l)...)
 		l.faults = append(l.faults, h.wrapsUnseen()...)
 		l.faults = append(l.faults, h.continuesUnseen()...)
+		l.faults = append(l.faults, h.stepsUnseen()...)
 	}
 	l.notes = append(l.notes, h.notes(l)...)
 	return l
@@ -336,7 +337,16 @@ func (h *Hub) exportFaults(l *Line) []string {
 		fa := a.Formats[name]
 		var entries []string
 		for _, r := range fa.Reads {
-			entries = append(entries, r.Name)
+			if !r.function() {
+				entries = append(entries, r.Name)
+				continue
+			}
+			// A function is asked by the name of each form it gives.
+			for form, fn := range r.Func {
+				if fn != nil {
+					entries = append(entries, r.formName(Form(form)))
+				}
+			}
 		}
 		for _, w := range fa.Writes {
 			entries = append(entries, w.Name, w.Check)

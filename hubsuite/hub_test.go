@@ -130,7 +130,12 @@ func copyTree(t testing.TB, from, to string) {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(target, data, 0o644)
+		// The mode is kept: a hub's script of mode 755 copied as 644 is a status git sees.
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode().Perm())
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -157,12 +162,13 @@ func lineOf(h *Hub, sel func(*Case) bool) *Line { return h.run(false, false, sel
 
 func none(*Case) bool { return false }
 
-// heldBy is what departs from a plant's named hold: a case failed but those named; a case named
-// that passed; a fault of no hold words names; and no fault of each hold it names.
-func heldBy(l *Line, failed map[string]bool, words []string) []string {
+// heldBy is what departs from a plant's named hold: a case failed but those named and those that
+// may fail; a case named that passed; a fault of no hold words names; and no fault of each hold it
+// names.
+func heldBy(l *Line, failed, mayFail map[string]bool, words []string) []string {
 	var out []string
 	for _, id := range sortedKeys(l.failed) {
-		if !failed[id] {
+		if !failed[id] && !mayFail[id] {
 			out = append(out, "failed, and not named: "+id+": "+strings.Join(l.failed[id], "; "))
 		}
 	}
@@ -291,8 +297,12 @@ func expectedOf(h *Hub, note string) (plantHold, bool) {
 				hold.words = append(hold.words, "the capability "+reason+" marks")
 			}
 		}
+		// A declaration of the writer's reason marks no case once its row is gone.
+		if _, ok := h.adapter.Declared[reason]; ok {
+			hold.words = append(hold.words, "the port declares "+reason+", which marks no case")
+		}
 		for _, fa := range h.adapter.Formats {
-			if _, ok := fa.WriterLimits[reason]; ok {
+			if _, ok := fa.WriterLimits[reason]; ok || slices.Contains(fa.WriterSyntax, reason) {
 				hold.words = append(hold.words, "the adapter gives "+reason+" of ")
 				break
 			}
@@ -609,7 +619,9 @@ func readmePlants(t testing.TB, h *Hub) []readmePlant {
 		}
 		for _, at := range tb.rows {
 			cells := cellsOf(lines[at])
-			if names := leadingNames(cells[reasonAt]); len(names) == 1 && indexed[names[0]] {
+			// A row that gives its reason no index already is no plant: its reason may be indexed
+			// by the cases of another format, which a table of its own heading names.
+			if names := leadingNames(cells[reasonAt]); len(names) == 1 && indexed[names[0]] && !noIndexCell(cells[indexAt]) {
 				cells[indexAt] = "none"
 				out = append(out, readmePlant{tb.heading, changed(at, "| "+strings.Join(cells, " | ")+" |"), []string{"the README's table gives the reason " + names[0] + " no index"}, nil})
 				break
@@ -801,12 +813,12 @@ func countCase(h *Hub, raw map[string]any, c *Case, out map[string]int) {
 		for i, form := range forms {
 			kind, isRange := form[0].(string), form[1].(bool)
 			octets := i >= len(whole)+len(ranged)*boolInt(isRanged)
-			suffix := ""
+			form := FormString
 			switch {
 			case octets:
-				suffix = "Bytes"
+				form = FormBytes
 			case isRange:
-				suffix = "Range"
+				form = FormRange
 			}
 			g := given{kind: kind, isOctets: octets, from: -1}
 			if isRange || octets {
@@ -814,7 +826,7 @@ func countCase(h *Hub, raw map[string]any, c *Case, out map[string]int) {
 			}
 			for _, r := range fa.Reads {
 				if r.asks(g) {
-					ask(r.Name+suffix+"("+kind+")", readers)
+					ask(r.formName(form)+"("+kind+")", readers)
 				}
 			}
 		}
@@ -1233,7 +1245,7 @@ func hubPlantDeparts(t testing.TB, h *Hub, kind, tools string, made func() *Adap
 				if kind == "answer" && words == nil {
 					words = movedMarks(h, there, note)
 				}
-				if held := heldBy(lineOf(there, hold.sel), p.failed, words); len(held) > 0 {
+				if held := heldBy(lineOf(there, hold.sel), p.failed, mayFail(there, note, p.failed, words), words); len(held) > 0 {
 					departs[note+", "+p.what] = held
 				}
 			}
@@ -1248,6 +1260,18 @@ func hubPlantDeparts(t testing.TB, h *Hub, kind, tools string, made func() *Adap
 		departs["the plant of "+kind] = []string{"no case it planted is run"}
 	}
 	return departs, skipped, again
+}
+
+// mayFail is the case a plant of one case names a fault of the suite in, which may fail as a case
+// too: a max_length planted beside a value written in more code points than it fails a port that
+// writes the value under its options, beside the fault the reader names. A plant that names a case
+// failed, or no fault, lets none fail.
+func mayFail(h *Hub, note string, failed map[string]bool, words []string) map[string]bool {
+	head, _, _ := strings.Cut(note, ": ")
+	if len(failed) > 0 || len(words) == 0 || !slices.ContainsFunc(h.cases(), func(c *Case) bool { return c.ID == head }) {
+		return nil
+	}
+	return map[string]bool{head: true}
 }
 
 // toolNotes is each plant the hub's tool printed, a note a line, and the note by which it says it
