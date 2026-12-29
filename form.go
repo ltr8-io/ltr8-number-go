@@ -301,11 +301,22 @@ func (f RationalForm) Numerator() string { return f.text[f.numerator.from:f.nume
 func (f RationalForm) Denominator() string { return f.text[f.denominator.from:f.denominator.to] }
 
 // Rat is the exact value, in lowest terms. That of the zero RationalForm is 0.
+//
+// Each term is read as decimal digits, its zeros before its digits and its separators left out:
+// math/big's reading of a fraction would take "010" by its leading zero as octal.
 func (f RationalForm) Rat() *big.Rat {
-	if value, ok := new(big.Rat).SetString(withoutSeparators(f.text)); ok {
-		return value
+	numerator, ok := new(big.Int).SetString(withoutSeparators(f.Numerator()), 10)
+	if !ok {
+		return new(big.Rat)
 	}
-	return new(big.Rat)
+	denominator, ok := new(big.Int).SetString(withoutSeparators(f.Denominator()), 10)
+	if !ok || denominator.Sign() == 0 {
+		return new(big.Rat)
+	}
+	if f.Sign() == "-" {
+		numerator.Neg(numerator)
+	}
+	return new(big.Rat).SetFrac(numerator, denominator)
 }
 
 // A ComplexForm is a complex number as it is written, taken apart as a [Form] is. Each part
