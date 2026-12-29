@@ -36,8 +36,8 @@ jobs:
           check-latest: true
           cache: false
 
-      # TestHub asks the library every case of the suite but those of a lone surrogate, and fails where
-      # it finds none.
+      # TestHub asks the library every case of the suite that the port does not declare it lacks, and
+      # fails where it finds none.
       - name: Fetch the hub's conformance suite
         run: ./scripts/fetch-references.sh
 
@@ -52,6 +52,10 @@ jobs:
 
       - name: Test
         run: go test ./...
+
+      # One format is read and written by many goroutines at once.
+      - name: Test for races
+        run: go test -race -run 'TestAFormatIsSharedByGoroutines' .
 
       # By default Go may spend a minute on shortening one text, and the run would ask little else.
       - name: Fuzz

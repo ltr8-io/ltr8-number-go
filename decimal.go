@@ -8,8 +8,8 @@ import (
 )
 
 // A Decimal is an exact decimal: a whole number, its unscaled value, times a power of ten. It keeps
-// the two as they are written, so "1.50" is 150 and -2, and is not "1.5", though [Decimal.Cmp] finds
-// them equal. It cannot be compared with ==. Its zero value is 0.
+// the two as they are written, so "1.50" is 150 and -2, and is not "1.5", though [Decimal.Cmp]
+// finds them equal. It cannot be compared with ==. Its zero value is 0.
 //
 // A Decimal never changes, and shares nothing with a caller that could change it. It has no
 // arithmetic: [Decimal.Unscaled] and [Decimal.Exponent] give what math/big needs for it.
@@ -30,8 +30,8 @@ func NewDecimal(unscaled int64, exponent int32) Decimal {
 	return newDecimal(strconv.FormatInt(unscaled, 10), exponent)
 }
 
-// NewDecimalFromBigInt makes the decimal unscaled × 10^exponent. It keeps no hold of unscaled, which
-// may be changed after. A nil is 0.
+// NewDecimalFromBigInt makes the decimal unscaled × 10^exponent. It keeps no hold of unscaled,
+// which may be changed after. A nil is 0.
 func NewDecimalFromBigInt(unscaled *big.Int, exponent int32) Decimal {
 	if unscaled == nil {
 		return newDecimal("0", exponent)
@@ -71,7 +71,8 @@ func (d Decimal) Sign() int {
 	return 1
 }
 
-// Cmp is -1, 0 or 1, as d is below, equal to or above other. It takes no longer for a great exponent.
+// Cmp is -1, 0 or 1, as d is below, equal to or above other. It takes no longer for a great
+// exponent.
 func (d Decimal) Cmp(other Decimal) int {
 	sign := d.Sign()
 	if order := cmp.Compare(sign, other.Sign()); order != 0 {
@@ -118,18 +119,22 @@ func (d Decimal) String() string {
 // MarshalText writes what [Decimal.String] writes.
 func (d Decimal) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
 
-// UnmarshalText reads RFC 8259's number, as a [Parser] does whose grammar sets a MaxLength of
+// UnmarshalText reads RFC 8259's number, as a [DecimalFormat] does that sets a MaxLength of
 // [MaxLengthLimit] and no other option. So it refuses what [Decimal.String] writes of a longer text
 // or of an exponent outside decimal128's.
 func (d *Decimal) UnmarshalText(text []byte) error {
-	p := Parser{grammar: Grammar{options: GrammarOptions{MaxLength: MaxLengthLimit}}}
-	value, err := p.ParseDecimal(string(text))
+	value, err := unmarshalled.ParseBytes(text, 0, len(text))
 	if err != nil {
 		return err
 	}
 	*d = value
 	return nil
 }
+
+// The format that UnmarshalText reads by.
+var unmarshalled = mustFormat(NewDecimalFormat(DecimalOptions{MaxLength: figure(MaxLengthLimit)}))
+
+func figure(n int64) *int64 { return &n }
 
 // MarshalJSON writes a JSON number, as [math/big.Int] does, and not a string.
 func (d Decimal) MarshalJSON() ([]byte, error) { return d.MarshalText() }
