@@ -200,7 +200,7 @@ func checkHexFloat(t *testing.T, text string, double float64, single float32, er
 		}
 		parser := must(newParser(grammarOf(allSwitches, number.MaxLengthLimit), options))
 		if constraint != number.ConstraintMultipleOf && math.IsInf(bound, 0) {
-			if parser.floatErr[2] == nil {
+			if parser.floatErr[0] == nil {
 				t.Fatalf("a %s of %v, an infinity rounded, makes a format", constraint, near)
 			}
 			continue

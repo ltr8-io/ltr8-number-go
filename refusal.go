@@ -77,7 +77,8 @@ type FloatReadRefusal interface {
 	Length(text string, from, to int, f *FloatFormat, constraint Constraint, count, bound int64) error
 	// Constraint is of a value that a bound, the step, or an overflow, refuses.
 	Constraint(text string, from, to int, f *FloatFormat, constraint Constraint) error
-	// Limit is of a float64 that no float32 holds, of ParseFloat32 of a format of binary64.
+	// Limit is of a float64 that no float32 holds, of ParseFloat32 or ParseHexFloat32 of a format
+	// of binary64.
 	Limit(text string, from, to int, f *FloatFormat, limit Limit, bound int64, index int) error
 }
 

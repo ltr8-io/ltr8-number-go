@@ -123,6 +123,18 @@ func ExampleFloatFormat_Parse() {
 	// 0 <nil>
 }
 
+func ExampleParseHexFloat32() {
+	f, err := number.NewFloatFormat(number.FloatOptions{Width: number.WidthBinary32})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(number.ParseHexFloat32(f, "0x1.8p3"))
+	fmt.Println(number.ParseHexFloat(f, "1.5"))
+	// Output:
+	// 12 <nil>
+	// 0 number: unexpected character at index 0
+}
+
 func ExampleIntegerSize() {
 	octet, err := number.NewIntegerFormat(number.IntegerOptions{Size: &number.IntegerSize{Bits: 8}})
 	if err != nil {

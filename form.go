@@ -17,8 +17,7 @@ const (
 	KindNaN          Kind = "nan"           // ".nan"
 	KindInfinity     Kind = "infinity"      // ".inf" or ".infinity"
 
-	// What a FloatFormat of AllowHexFloats reads a hexadecimal float as. No Form that a caller has
-	// is one.
+	// What ParseHexFloat reads a hexadecimal float as. No Form that a caller has is one.
 	kindHexFloat Kind = "hex-float"
 )
 

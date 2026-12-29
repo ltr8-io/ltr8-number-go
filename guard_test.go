@@ -341,12 +341,12 @@ func TestAFormatAnswersItsOptions(t *testing.T) {
 		!lowSet || minSet || low.String() != "-9" || high.String() != "900" || step.String() != "3" {
 		t.Error("a made integer's options")
 	}
-	h := must(number.NewFloatFormat(number.FloatOptions{Width: number.WidthBinary32, AllowHexFloats: true,
+	h := must(number.NewFloatFormat(number.FloatOptions{Width: number.WidthBinary32,
 		RefuseOverflow: true, AllowSpecialValues: true, Size: &number.IntegerSize{Bits: 8}}))
 	hSize, hSized := h.Size()
 	_, standardSized := number.StandardFloat.Size()
-	if h.Width() != number.WidthBinary32 || !h.AllowHexFloats() || !h.RefuseOverflow() || !h.AllowSpecialValues() ||
-		number.StandardFloat.Width() != number.WidthBinary64 || number.StandardFloat.AllowHexFloats() ||
+	if h.Width() != number.WidthBinary32 || !h.RefuseOverflow() || !h.AllowSpecialValues() ||
+		number.StandardFloat.Width() != number.WidthBinary64 || number.StandardFloat.RefuseOverflow() ||
 		!hSized || hSize != (number.IntegerSize{Bits: 8}) || standardSized {
 		t.Error("a float's options")
 	}

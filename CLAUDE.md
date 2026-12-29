@@ -129,9 +129,8 @@ Each is easy to break silently; the test that holds it is named.
 
 - **Every case of the hub's suite runs and passes** (`TestHub`), but the seven of a lone surrogate,
   the fourteen of `exponent_past_int32`, and the eight of a grammar's digit bound or length of 0.
-  `hex-float` and `hex-float32` are asked of a format of `AllowHexFloats`, which reads a number too:
-  a case whose text opens with no `0x` after its sign is held to its opening, and to the read of
-  the same format without the switch (`askHex`, `hub_test.go`). The port declares that it lacks
+  Every case of `hex-float` and `hex-float32` is asked of `ParseHexFloat` and its forms under the
+  case's format, and the count asked is asserted. The port declares that it lacks
   `lone_surrogates`: its text is bytes, and a lone surrogate has none. The three that look like one
   are no UTF-8, and are refused as any such are (`TestBytesThatAreNoUTF8`). The counts are asserted,
   so a change of the pin changes them. `suite_test.go` reads a hub's suite and knows nothing of
@@ -184,8 +183,8 @@ Each is easy to break silently; the test that holds it is named.
   `math.NaN` is not. An overflow is judged before `strconv` is asked, since its error is made on the
   heap (`TestAnOverflowIsJudgedAsStrconvJudgesIt`).
 - **A float format reads an infinity only where it reads `.inf`**, and otherwise refuses one as
-  `RefuseOverflow`, a hexadecimal float as a number (`TestHub`,
-  `TestFloatsAgainstTheStandardLibrary`, `TestAHexadecimalFloatIsReadBesideANumber`). Every float
+  `RefuseOverflow`, and `ParseHexFloat` refuses one under every option (`TestHub`,
+  `TestFloatsAgainstTheStandardLibrary`, `TestAHexadecimalFloatIsReadByARead`). Every float
   format writes a number, whatever its switches, so that its read reads it back. A form has no
   options, so its `Float64` never does, and no case of the hub asks that
   (`TestAFormPastTheGreatestFloat`).
@@ -198,8 +197,12 @@ Each is easy to break silently; the test that holds it is named.
   as the read of their text refuses them (`TestWhatAWriteIsHandedIsNotTrusted`).
 - **A size of a decimal and of a float is judged where the format is made, and read as with none**,
   a float's bounds as they round (`TestADecimalAndAFloatTakeASize`, `TestHub`).
-- **A `DecimalWriter` refuses a text past 2^29 - 24 code points before building it**, as
-  `ConstraintMaxLength` (`TestADecimalWriterRefusesATextPastItsLimit`).
+- **A `DecimalWriter` refuses a text past 2^29 - 24 code points before building it**, by a plain
+  error of no refusal type of the library, since no option moves the figure
+  (`TestADecimalWriterRefusesATextPastItsLimit`).
+- **A `FloatFormat` has one read of each shape for a type**: `ParseHexFloat` and its forms are
+  functions of the package, and not methods, so that a caller who binds by signature finds `Parse`
+  (`TestNoTwoReadsShareAShape`, `tie/tie_test.go`).
 - **A `Decimal` is written to a JSON number of the same digits and power of ten**, which reads back
   to them where it is within a read's limits, 1,024 code points and decimal128's exponents
   (`TestDecimalJSON`, `TestDecimalsAgainstMathBig`). One past them is written and not read back

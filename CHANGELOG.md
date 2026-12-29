@@ -33,11 +33,9 @@ What it gains:
 - The options of a value: `Min`, `ExclusiveMin`, `Max`, `ExclusiveMax` and `MultipleOf` of the
   integer, the decimal and the float; `AllowIntegralDecimals` and `Size`, an `*IntegerSize` of
   `Bits`, 1 to `MaxSizeBits`, 3,401, and `Signed`, of the integer; `Width`, `WidthBinary64` or
-  `WidthBinary32`, `AllowHexFloats` and `RefuseOverflow` of the float. A size is judged before the
-  bounds, and refused as `ConstraintSize`. The decimal and the float take a `Size` too, judged
-  where the format is made, and read and write as with none. `AllowHexFloats` reads a hexadecimal
-  float beside a number, a text that opens with `0x` after its sign; every float format writes a
-  number.
+  `WidthBinary32`, and `RefuseOverflow` of the float. A size is judged before the bounds, and
+  refused as `ConstraintSize`. The decimal and the float take a `Size` too, judged where the format
+  is made, and read and write as with none.
 - The reads, each of a `string`, a range of one and a range of a `[]byte`: `Parse` and its
   `ParseRange` and `ParseBytes`, to `*big.Int`, `Decimal`, `float64` and `*big.Rat`;
   `ParseInt64` and `ParseUint64` of the integer, and `ParseFloat32` of the float; a `TryParse` of
@@ -47,6 +45,12 @@ What it gains:
   that no `float32` holds as `LimitWidth`, of a `Bound` of 32. `ParseRationalValue` and
   `ParseComplexValue`, and their ranges, octets and `TryParse`s, hand the parts to a function of the
   caller's.
+- `ParseHexFloat` and `ParseHexFloat32`, functions of the package that take a `FloatFormat` first,
+  with their `Range` and `Bytes` forms, a `TryParse...` of each, and `ValidHexFloat` and its forms.
+  They read C's hexadecimal floating constant alone, `0x1.8p3`, under the format's width, switches
+  of the text, lengths, bounds, step and `ReadRefusal`: `1.5` is `CHARACTER` at 0. They are not
+  methods, so that a format has one read of each shape for a type. A format's methods read a
+  number alone, and every float format writes a number.
 - The writes, which append to a `[]byte`: `Append` of the format's type, `AppendInt64`,
   `AppendUint64`, `AppendFloat32`, `AppendTerms` of a rational's terms, `AppendParts` of a complex
   number's, and `AppendString` of a text, with a `Writable` of each that makes no error. What a
@@ -61,7 +65,9 @@ What it gains:
   `MinFractionDigits` and `MaxIntegerDigits`, each an `*int64`, and `Rounding`, `RoundHalfEven` or
   `RoundHalfAwayFromZero`. It writes a decimal's text out whole, rounded once, and refuses one past
   `MaxIntegerDigits` as `ConstraintMaxIntegerDigits`, and a text longer than 2^29 - 24 code points,
-  before any of it is built, as `ConstraintMaxLength` of the text's length and that figure.
+  before any of it is built. No option moves that figure, so it is refused by a plain error, of no
+  refusal type of the library, whose message holds the text's length and the figure and nothing of
+  the value; `Writable` answers false.
 - `IntegerReadRefusal` and `IntegerWriteRefusal`, and their like of each format: interfaces whose
   methods make the error a refused read or write returns, each handed the format. A read's method is
   handed the very string read and its range, or the octets to the range's end as a string; a
@@ -81,7 +87,8 @@ What it must change:
 - Each removed read becomes a read of a format: `ParseInt64` of an `IntegerFormat`, `ParseBigInt`
   its `Parse`, `ParseDecimal` a `DecimalFormat`'s `Parse`, `ParseFloat64` and `ParseFloat32` a
   `FloatFormat`'s `Parse` and `ParseFloat32` under `WidthBinary64` and `WidthBinary32`, and
-  `ParseHexFloat` and `ParseHexFloat32` the same under `AllowHexFloats`, which reads a number too.
+  `ParseHexFloat` and `ParseHexFloat32` the functions `number.ParseHexFloat(f, text)` and
+  `number.ParseHexFloat32(f, text)` of such a format.
   The grammar's options are the format's own, and a format is made where a parser was.
 - `ConstraintError.Bound` is an `int64`, and was an `int`. A caller that builds one sets `Count`.
 - A read of `string(b)` makes the string on the heap, where 1.0.0 made none for a short number,
@@ -92,17 +99,15 @@ Answers that move, each by a rule of the hub:
 
 - A special value whole that the switches leave out is refused `NAN` or `INFINITY` at its start,
   and was `CHARACTER` or `END` further in: `.nan`, `-.inf`. `ParseRational` and `ParseComplex`
-  refuse it the same without `AllowSpecialValues`, and `SPECIAL_VALUE` with it. A float format of
-  `AllowHexFloats` refuses it the same without the switch, and reads it with it, as every float
-  format does; 1.0.0's `ParseHexFloat` refused it `SPECIAL_VALUE` with the switch.
-- A float format of `AllowHexFloats` reads a number beside a hexadecimal float, which 1.0.0's
-  `ParseHexFloat` refused at the sign's end or the `0` after it: `1.5` is read, and was
-  `CHARACTER` at 0.
+  refuse it the same without `AllowSpecialValues`, and `SPECIAL_VALUE` with it, and so do
+  `ParseHexFloat` and `ParseHexFloat32`. 1.0.0's `ParseHexFloat` refused `.nan` `CHARACTER` at 0
+  and `-.inf` `CHARACTER` at 1, with the switch as without it.
 - `ParseComplex` reads a real number alone, with no imaginary part, and refused it at its end.
 - `FormatFloat64` writes the positive infinity `.inf`, and wrote `+.inf`.
 - A float format without `AllowSpecialValues` refuses a finite text that rounds to an infinity as
-  `RefuseOverflow`, since it reads no infinity, a hexadecimal float as a number. 1.0.0 read `1e999`
-  and `0x1p1024` as `+Inf` unless `RefuseOverflow` was set. The overflow is judged before a bound.
+  `RefuseOverflow`, since it reads no infinity, and `ParseHexFloat` refuses one under every option,
+  since a hexadecimal float holds no infinity. 1.0.0 read `1e999` and `0x1p1024` as `+Inf` unless
+  `RefuseOverflow` was set. The overflow is judged before a bound.
 - A NaN read under a bound or a step is refused `NAN` at its start, and was refused by the bound.
 - A float's bounds are rounded once to the width when the format is made, and judge the float
   read; the step judges the exact value. 1.0.0 judged the exact value against the exact bound, so

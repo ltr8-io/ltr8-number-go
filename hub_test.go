@@ -103,11 +103,15 @@ func TestHub(t *testing.T) {
 		t.Errorf("the suite is at fault:\n%v", err)
 	}
 	counts, unasked, failed := map[string]int{}, map[string]int{}, 0
+	hexAsked := map[string]int{} // The cases asked of ParseHexFloat, which are every one of the two.
 	for _, c := range cases {
 		counts[c.format]++
 		if why := unaskedBecause(c); why != "" {
 			unasked[why]++
 			continue
+		}
+		if c.format == "hex-float" || c.format == "hex-float32" {
+			hexAsked[c.format]++
 		}
 		if err := ask(c); err != nil {
 			failed++
@@ -122,11 +126,13 @@ func TestHub(t *testing.T) {
 	if !maps.Equal(unasked, wantUnasked) {
 		t.Errorf("the cases not asked:\n got %v\nwant %v", unasked, wantUnasked)
 	}
+	if hexAsked["hex-float"] != wantCases["hex-float"] || hexAsked["hex-float32"] != wantCases["hex-float32"] {
+		t.Errorf("of hex-float and hex-float32 %v were asked of ParseHexFloat, and not every one", hexAsked)
+	}
 	ran := len(cases) - sum(unasked)
 	t.Logf("%d cases ran, %d passed, %d failed, and %d were not asked: %v", ran, ran-failed, failed,
 		sum(unasked), unasked)
-	t.Logf("of the cases that ran, these of hex-float and hex-float32 open with no \"0x\" after the "+
-		"sign, and are held to their opening (askHex): %v", hexOpening)
+	t.Logf("of them, these of hex-float and hex-float32 were asked of ParseHexFloat, whole: %v", hexAsked)
 }
 
 func sum(m map[string]int) (n int) {
@@ -204,12 +210,6 @@ func ask(c suiteCase) error {
 	if err != nil {
 		return fmt.Errorf("the options are refused: %w", err)
 	}
-	if isHex(c.format) {
-		var done bool
-		if c, done, err = askHex(c, f); done {
-			return err
-		}
-	}
 	answers := f.read(c.text)
 	if len(c.options) == 0 {
 		standard, _ := build(suiteCase{format: c.format})
@@ -225,85 +225,6 @@ func ask(c suiteCase) error {
 		}
 	}
 	return nil
-}
-
-func isHex(format string) bool { return strings.HasPrefix(format, "hex-float") }
-
-// hexOpening counts the cases of hex-float and hex-float32, by format, whose text opens with no
-// "0x" after its sign, which a format of AllowHexFloats reads as a number.
-var hexOpening = map[string]int{}
-
-// askHex asks a case of hex-float or hex-float32 of a format of AllowHexFloats, which takes a
-// hexadecimal float beside a number as the Java's FloatFormat does: the hub's docs/surface.md, A
-// finite text that rounds to an infinity. The production hex-float holds no special value and no
-// based integer, and the format is built with neither. Three kinds of text are asked of it as they
-// are:
-//
-//   - a text that opens with "0x" after its sign, which the format reads as a hexadecimal float,
-//     and refuses as one, so that its answer is the case's;
-//   - a text refused for its length, which is judged first;
-//   - a special value whole, which the format refuses as NAN or INFINITY at 0, and which the case
-//     names SPECIAL_VALUE where it sets allow_special_values: that switch changes only the name.
-//
-// Any other text the production refuses at its opening, the sign's end or the "0" after it, and the
-// format reads it as a number. Of such a case askHex holds the case's refusal to that opening, and
-// the format's answer to that of the same format without AllowHexFloats; no read of the port gives
-// the production's refusal of it.
-func askHex(c suiteCase, f *built) (suiteCase, bool, error) {
-	text := c.text
-	i := 0
-	if strings.HasPrefix(text, "-") || strings.HasPrefix(text, "+") {
-		i = 1
-	}
-	if strings.HasPrefix(text[i:], "0x") || c.accepted != nil || c.constraint != "" {
-		return c, false, nil
-	}
-	if c.reason == "SPECIAL_VALUE" || c.reason == "NAN" || c.reason == "INFINITY" {
-		if c.reason == "SPECIAL_VALUE" {
-			c.reason = "INFINITY"
-			if strings.Contains(strings.ToLower(text), "nan") {
-				c.reason = "NAN"
-			}
-		}
-		return c, false, nil
-	}
-	hexOpening[c.format]++
-	plus := string(c.options["allow_plus_sign"]) == "true"
-	at := 0
-	if strings.HasPrefix(text, "-") || plus && strings.HasPrefix(text, "+") {
-		at = 1
-	}
-	if at < len(text) && text[at] == '0' {
-		at++
-	}
-	reason := "CHARACTER"
-	if at == len(text) {
-		reason = "END"
-	}
-	if c.reason != reason || c.index != at {
-		return c, true, fmt.Errorf("the case is refused %s at %d, and its opening %s at %d", c.reason,
-			c.index, reason, at)
-	}
-	number := c
-	number.format = strings.Replace(c.format, "hex-float", "binary", 1)
-	if number.format == "binary" {
-		number.format = "binary64"
-	}
-	number.options = maps.Clone(c.options)
-	delete(number.options, "allow_special_values")
-	delete(number.options, "allow_radix_prefixes")
-	plain, err := build(number)
-	if err != nil {
-		return c, true, fmt.Errorf("the options make no format without AllowHexFloats: %w", err)
-	}
-	got, want := f.float.ParseString, plain.float.ParseString
-	gotText, gotErr := got(text)
-	wantText, wantErr := want(text)
-	if gotText != wantText || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
-		return c, true, fmt.Errorf("read %q, %v; without AllowHexFloats %q, %v", gotText, gotErr,
-			wantText, wantErr)
-	}
-	return c, true, nil
 }
 
 func judge(c suiteCase, a answer) error {
@@ -440,21 +361,19 @@ func build(c suiteCase) (*built, error) {
 		if strings.HasSuffix(c.format, "32") {
 			width = number.WidthBinary32
 		}
-		// hex-float and hex-float32 are a format of AllowHexFloats that reads no special value and
-		// no based integer: their production holds neither (askHex).
-		hex := isHex(c.format)
+		// hex-float and hex-float32 are asked of ParseHexFloat under the same format.
 		b.float, err = number.NewFloatFormat(number.FloatOptions{
 			AllowPlusSign: o.text.AllowPlusSign, AllowLeadingPoint: o.text.AllowLeadingPoint,
 			AllowSeparators:    o.text.AllowSeparators,
-			AllowRadixPrefixes: o.text.AllowRadixPrefixes && !hex,
-			AllowSpecialValues: o.text.AllowSpecialValues && !hex,
+			AllowRadixPrefixes: o.text.AllowRadixPrefixes,
+			AllowSpecialValues: o.text.AllowSpecialValues,
 			AllowLeadingZeros:  o.text.AllowLeadingZeros,
 			RefuseExponent:     o.text.RefuseExponent, MinLength: o.text.MinLength,
 			MaxLength: o.text.MaxLength, MaxIntegerDigits: o.text.MaxIntegerDigits,
 			MaxDecimalIntegerDigits: o.text.MaxDecimalIntegerDigits,
 			MaxFractionDigits:       o.text.MaxFractionDigits,
-			Width:                   width, AllowHexFloats: hex,
-			RefuseOverflow: o.overflow, Size: o.size,
+			Width:                   width,
+			RefuseOverflow:          o.overflow, Size: o.size,
 			Min: o.min, ExclusiveMin: o.exclusiveMin, Max: o.max, ExclusiveMax: o.exclusiveMax,
 			MultipleOf: o.multipleOf,
 		})
@@ -607,7 +526,29 @@ func (b *built) read(text string) []answer {
 		if formErr := b.plainForm(text); formErr != nil {
 			answers = append(answers, *formErr)
 		}
-	case "binary64", "hex-float":
+	case "hex-float", "hex-float32":
+		f := b.float
+		whole := func(s string) (float64, error) { return number.ParseHexFloat(f, s) }
+		ranges := func(s string, i, j int) (float64, error) { return number.ParseHexFloatRange(f, s, i, j) }
+		ofBytes := func(s []byte, i, j int) (float64, error) { return number.ParseHexFloatBytes(f, s, i, j) }
+		answers = append(answers, quiet("TryParseHexFloat", second(number.TryParseHexFloat(f, text))),
+			ranged(quiet("TryParseHexFloatRange", second(number.TryParseHexFloatRange(f, padded, from, to)))),
+			ranged(quiet("TryParseHexFloatBytes", second(number.TryParseHexFloatBytes(f, octets, from, to)))))
+		checks("ValidHexFloat", func(s string) bool { return number.ValidHexFloat(f, s) },
+			func(s string, i, j int) bool { return number.ValidHexFloatRange(f, s, i, j) },
+			func(s []byte, i, j int) bool { return number.ValidHexFloatBytes(f, s, i, j) })
+		if c.format == "hex-float" {
+			add("ParseHexFloat", floatOf(whole), rangeOf(ranges), bytesOf(ofBytes))
+			break
+		}
+		add("ParseHexFloat32", float32Of(func(s string) (float32, error) { return number.ParseHexFloat32(f, s) }),
+			rangeOf(func(s string, i, j int) (float32, error) { return number.ParseHexFloat32Range(f, s, i, j) }),
+			bytesOf(func(s []byte, i, j int) (float32, error) { return number.ParseHexFloat32Bytes(f, s, i, j) }))
+		add("ParseHexFloat", float64As32(whole), rangeOf(as32(ranges)), bytesOf(as32(ofBytes)))
+		answers = append(answers, quiet("TryParseHexFloat32", second(number.TryParseHexFloat32(f, text))),
+			ranged(quiet("TryParseHexFloat32Range", second(number.TryParseHexFloat32Range(f, padded, from, to)))),
+			ranged(quiet("TryParseHexFloat32Bytes", second(number.TryParseHexFloat32Bytes(f, octets, from, to)))))
+	case "binary64":
 		f := b.float
 		add("Parse", floatOf(f.Parse), rangeOf(f.ParseRange), bytesOf(f.ParseBytes))
 		answers = append(answers, quiet("TryParse", second(f.TryParse(text))))
@@ -616,7 +557,7 @@ func (b *built) read(text string) []answer {
 		if formErr := b.plainForm(text); formErr != nil {
 			answers = append(answers, *formErr)
 		}
-	case "binary32", "hex-float32":
+	case "binary32":
 		f := b.float
 		add("ParseFloat32", float32Of(f.ParseFloat32), rangeOf(f.ParseFloat32Range), bytesOf(f.ParseFloat32Bytes))
 		add("Parse", float64As32(f.Parse), rangeOf(as32(f.ParseRange)), bytesOf(as32(f.ParseBytes)))

@@ -476,7 +476,7 @@ func TestHexFloatsUnderABoundAgainstMathBig(t *testing.T) {
 			}
 			parser := must(newParser(grammar, c.options))
 			if constraint != number.ConstraintMultipleOf && math.IsInf(rounded, 0) {
-				if parser.floatErr[2] == nil {
+				if parser.floatErr[0] == nil {
 					t.Errorf("a %s of %v, an infinity rounded, makes a format", constraint, bound)
 				}
 				continue
@@ -541,7 +541,7 @@ func TestFarBinaryExponentsUnderABound(t *testing.T) {
 	least, most := number.NewDecimal(1, -8192), number.NewDecimal(1, 8192)
 	if _, err := newParser(grammar{}, parserOptions{Max: &most}); err != nil {
 		t.Fatal(err)
-	} else if p := must(newParser(grammar{}, parserOptions{Max: &most})); p.floatErr[2] == nil {
+	} else if p := must(newParser(grammar{}, parserOptions{Max: &most})); p.floatErr[0] == nil {
 		t.Error("a Max of 1e8192 makes a hexadecimal float format")
 	}
 	for text, want := range map[string]string{
@@ -901,7 +901,6 @@ func TestReadsOfBytesAllocateNothing(t *testing.T) {
 	boundedInteger := must(number.NewIntegerFormat(number.IntegerOptions{Min: &least, AllowIntegralDecimals: true}))
 	boundedFloat := must(number.NewFloatFormat(number.FloatOptions{Min: &least}))
 	single := must(number.NewFloatFormat(number.FloatOptions{Width: number.WidthBinary32}))
-	hex := must(number.NewFloatFormat(number.FloatOptions{AllowHexFloats: true}))
 	for name, read := range map[string]func(){
 		"Scan":  func() { must(number.Grammar{}.ScanBytes(document[1:])) },
 		"Parse": func() { must(number.Grammar{}.Parse(text[1:14])) },
@@ -914,8 +913,8 @@ func TestReadsOfBytesAllocateNothing(t *testing.T) {
 		"Float64, bounded": func() {
 			must(boundedFloat.ParseBytes(document, 1, 11))
 		},
-		"HexFloat":          func() { must(hex.Parse(hexText[1:9])) },
-		"HexFloat of bytes": func() { must(hex.ParseBytes(hexadecimal, 1, 9)) },
+		"HexFloat":          func() { must(number.ParseHexFloat(number.StandardFloat, hexText[1:9])) },
+		"HexFloat of bytes": func() { must(number.ParseHexFloatBytes(number.StandardFloat, hexadecimal, 1, 9)) },
 		"Int64 of bytes":    func() { must(number.StandardInteger.ParseInt64Bytes(document, 1, 11)) },
 		"Float64 of bytes": func() {
 			must(number.StandardFloat.ParseBytes(document, 15, 18))

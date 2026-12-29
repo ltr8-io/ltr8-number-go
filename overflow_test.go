@@ -14,7 +14,7 @@ import (
 // over texts at and about each width's least magnitude that rounds to an infinity.
 func TestAnOverflowIsJudgedAsStrconvJudgesIt(t *testing.T) {
 	r := rand.New(rand.NewPCG(7, 11))
-	f := mustFormat(NewFloatFormat(FloatOptions{MaxLength: figure(MaxLengthLimit), AllowHexFloats: true}))
+	f := mustFormat(NewFloatFormat(FloatOptions{MaxLength: figure(MaxLengthLimit)}))
 	var texts []string
 	for _, bitSize := range []int{64, 32} {
 		edge := overflow64

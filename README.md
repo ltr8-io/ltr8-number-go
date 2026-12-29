@@ -110,7 +110,6 @@ A digit bound is 1 to `MaxDigitsLimit`, 1,024, and refuses the first digit past 
 | `AllowIntegralDecimals`, of an integer | `1.0` and `1e3` |
 | `Size`, of an integer | values of that many `Bits`, `Signed` or not (The size of an integer); a decimal and a float take it, and read as with none |
 | `Width`, of a float | `WidthBinary64`, a `float64`, or `WidthBinary32`, a `float32` |
-| `AllowHexFloats`, of a float | a hexadecimal float, `0x1.8p3`, beside a number |
 | `RefuseOverflow`, of a float | only a number whose nearest float is finite (A float) |
 
 A figure, a bound and a size are pointers, so that one of 0 is one that is set. A method named for
@@ -210,9 +209,10 @@ A complex number's imaginary part is optional on a read: `1.5` is read as `1.5+0
 `DecimalWriter`, made by `NewDecimalWriter`, writes a decimal out whole, rounded once to
 `MaxFractionDigits`, by `RoundHalfEven` unless `Rounding` says `RoundHalfAwayFromZero`, padded to
 `MinFractionDigits`, and refused past `MaxIntegerDigits`. A text longer than 2^29 - 24 code points,
-of a vast exponent where the bound on that side is unset, is refused before any of it is built, as
-a `ConstraintMaxLength` whose `Count` is its length and whose `Bound` is that figure, which no
-option moves:
+of a vast exponent where the bound on that side is unset, is refused before any of it is built. No
+option moves that figure, so it is no constraint: the error is a plain one, of no refusal type of
+the library, whose message holds the text's length and the figure and nothing of the value.
+`Writable` answers false for such a value, and makes no error:
 
 ```go
 places := new(int64(2))
@@ -242,8 +242,8 @@ holds as `LimitWidth`: `16777217` and `0.1` are refused, and `0.5` is read.
 **A format reads an infinity only where it reads `.inf`.** With `AllowSpecialValues` set, `1e999`
 is `+Inf` to a `float64`, as `1e40` is to a `float32`, unless `RefuseOverflow` is set too. Without
 it, a finite number that rounds to an infinity is refused as `RefuseOverflow`, since the format
-reads no infinity. A hexadecimal float is judged the same, `0x1p1024` as `1e999`. No text is
-refused for rounding to a zero:
+reads no infinity. `ParseHexFloat` reads no infinity under any switch, and refuses `0x1p1024` as
+`RefuseOverflow` whatever the options. No text is refused for rounding to a zero:
 
 ```go
 fmt.Println(number.StandardFloat.Parse("1e999"))
@@ -266,13 +266,30 @@ does. A bound that rounds to an infinity, and bounds with no float between them,
 the format is made. A `MultipleOf` judges the exact value the text writes, never the float it
 rounds to. A NaN is refused as `NAN` under a bound or a step, which judge no NaN.
 
-A hexadecimal float is no `number` under any switch, so a format reads one only under
-`AllowHexFloats`, and reads a number beside it: a text that opens with `0x` after its sign is read
-as a hexadecimal float, and refused as one, so `0x1` is `END` at 3 and `0xFF` is `END` at 4, with
-`AllowRadixPrefixes` or without it. Its `p` is no exponent of a number, so `RefuseExponent` does
-not refuse `0x1p3`, and no bound on digits holds its digits. A write is of a number whatever the
+A hexadecimal float is no `number` under any switch, so a format's methods read none, and
+`ParseHexFloat` reads one alone, under the format: its width, its switches of the text, its
+lengths, bounds and step, and its `ReadRefusal`. `ParseHexFloat32` is its `ParseFloat32`, and each
+has the `Range` and `Bytes` forms, a `TryParse` and, of the `float64`, a `Valid`. `1.5` is
+`CHARACTER` at 0 to it, `0x1` is `END` at 3, and `0xFF` is `END` at 4, which a format's `Parse`
+reads as 255 under `AllowRadixPrefixes`. A special value whole is refused `NAN` or `INFINITY` at its
+start, and `SPECIAL_VALUE` under `AllowSpecialValues`. Its `p` is no exponent of a number, so
+`RefuseExponent` does not refuse `0x1p3`, and no bound on digits holds its digits. They are
+functions of the package that take the format first, and not methods, so that a format has one read
+of each shape for a type (Binding one read and one write). A write is of a number whatever the
 switches are, in the layout above, so that what a format writes its read reads back: no
 hexadecimal float is written.
+
+```go
+f, err := number.NewFloatFormat(number.FloatOptions{Width: number.WidthBinary32})
+if err != nil {
+	panic(err)
+}
+fmt.Println(number.ParseHexFloat32(f, "0x1.8p3"))
+fmt.Println(number.ParseHexFloat(f, "1.5"))
+// Output:
+// 12 <nil>
+// 0 number: unexpected character at index 0
+```
 
 The library reads to a binary64 and to a binary32, and to no other format of IEEE 754. A binary128
 and a binary256, `float128` and `float256`, are not supported. That is a decision on what the
@@ -514,7 +531,7 @@ A bound or a `MultipleOf` has at most 1,024 digits, and a power of ten of -8,192
 | `parser.ParseDecimal(text)` | `decimal.Parse(text)`, of a `DecimalFormat` |
 | `parser.ParseFloat64(text)` | `float.Parse(text)`, of a `FloatFormat` |
 | `parser.ParseFloat32(text)` | `float.ParseFloat32(text)`, of a `FloatFormat` under `WidthBinary32`; under `WidthBinary64` it refuses a value no `float32` holds |
-| `parser.ParseHexFloat(text)`, `ParseHexFloat32` | `Parse` and `ParseFloat32` of a `FloatFormat` under `AllowHexFloats`, which reads a number too |
+| `parser.ParseHexFloat(text)`, `ParseHexFloat32` | `number.ParseHexFloat(float, text)` and `number.ParseHexFloat32(float, text)`, of a `FloatFormat` |
 | `number.Parser{}` | `StandardInteger`, `StandardDecimal` and `StandardFloat` |
 | `NewParser(grammar, ParserOptions{...})` | `NewIntegerFormat(IntegerOptions{...})` and its like, which take the grammar's options themselves |
 | `parser.ParseInt64(string(b))`, which made no copy | `integer.ParseInt64Bytes(b, 0, len(b))` |
@@ -524,9 +541,9 @@ A bound or a `MultipleOf` has at most 1,024 digits, and a power of ten of -8,192
 A format of the same options answers as the parser did, but where the hub's rules move an answer,
 which `CHANGELOG.md` lists: a special value whole that the format leaves out is refused `NAN` or
 `INFINITY` at its start; a float format that reads no infinity refuses a number that rounds to one;
-a NaN under a bound is refused `NAN`; and a float's bounds are rounded to the width. A hexadecimal
-float's read under `AllowHexFloats` reads a number beside it, and under `AllowSpecialValues` the
-special values and a hexadecimal float that rounds to an infinity.
+a NaN under a bound is refused `NAN`; and a float's bounds are rounded to the width. To
+`ParseHexFloat` a special value whole is `NAN` or `INFINITY`, or `SPECIAL_VALUE` with the switch,
+where 1.0.0 gave `CHARACTER`.
 
 ### Binding one read and one write
 
@@ -536,6 +553,8 @@ error)`, `f.ParseRange` a `func(string, int, int) (*big.Int, error)` and `f.Appe
 write for each type it answers, so a caller that binds a field's type finds them by signature. A
 caller's own type of a rational or a complex number binds through a value function closed over
 when the binding is made and `AppendTerms` or `AppendParts`. The test `tie/tie_test.go` binds so.
+`ParseHexFloat` and the functions beside it are of the package, and not methods, so that a
+`FloatFormat`'s one read of a `float64` is `Parse`.
 
 ## Cost
 

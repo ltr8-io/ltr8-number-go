@@ -44,13 +44,9 @@ type FloatOptions struct {
 
 	// Width is the float read and written: binary64 unless it is set.
 	Width Width
-	// AllowHexFloats reads C's hexadecimal floating constant, "0x1.8p3", its 'p' exponent required,
-	// beside a number: a text that opens with "0x" after its sign is read as one, and refused as
-	// one. Its 'p' is no exponent of a number, which RefuseExponent does not refuse, and a run of
-	// its digits is held to no bound on digits. A write is of a number whatever this is.
-	AllowHexFloats bool
 	// RefuseOverflow refuses a finite text that rounds to an infinity, which AllowSpecialValues
-	// reads as one. A format without that switch refuses it whatever this is.
+	// reads as one. A format without that switch refuses it whatever this is, and so does
+	// [ParseHexFloat].
 	RefuseOverflow bool
 
 	// The bounds, each rounded once to the width when the format is made, judge the float a text
@@ -82,12 +78,14 @@ type FloatOptions struct {
 // A text is refused for its length, then its form, a NaN under a bound or a step, an overflow, and
 // then the bounds: the lower, the upper, then the step. A NaN is compared with no bound: under one,
 // it is refused [ReasonNaN].
+//
+// [ParseHexFloat] and the functions beside it read a hexadecimal float under the format, and its
+// methods read a number alone.
 type FloatFormat struct {
 	_ [0]func() // A format is compared by its identity.
 	textFormat
 	boundFormat
 	width    Width
-	hex      bool
 	overflow bool
 	size     *sizeRange
 	fb       floatBounds
@@ -129,7 +127,7 @@ func NewFloatFormat(options FloatOptions) (*FloatFormat, error) {
 		return nil, err
 	}
 	return &FloatFormat{textFormat: textFormat{r: r, made: true}, boundFormat: boundFormat{b},
-		width: options.Width, hex: options.AllowHexFloats, overflow: options.RefuseOverflow,
+		width: options.Width, overflow: options.RefuseOverflow,
 		size: size, fb: fb, read: options.ReadRefusal, write: options.WriteRefusal}, nil
 }
 
@@ -142,35 +140,20 @@ func (f *FloatFormat) check() {
 // Width answers the option of that name.
 func (f *FloatFormat) Width() Width { f.check(); return f.width }
 
-// AllowHexFloats answers the option of that name.
-func (f *FloatFormat) AllowHexFloats() bool { f.check(); return f.hex }
-
 // Size answers the size, and false where none is set.
 func (f *FloatFormat) Size() (IntegerSize, bool) { f.check(); return f.size.answer() }
 
 // RefuseOverflow answers the option of that name.
 func (f *FloatFormat) RefuseOverflow() bool { f.check(); return f.overflow }
 
-// Whether a read answers an infinity for a finite text that rounds to one, a hexadecimal float's
-// too: the format reads an infinity, so it answers one.
+// Whether a read of a number answers an infinity for a finite text that rounds to one: the format
+// reads an infinity, so it answers one. A hexadecimal float reads none, and refuses such a text.
 func (f *FloatFormat) readsInfinity() bool { return f.r.special && !f.overflow }
 
-// Whether the format reads a text as a hexadecimal float: it reads them, and the text opens with
-// "0x" after a sign, as the hexadecimal float's own production does.
-func hexPrefixed[T text](f *FloatFormat, text T, from, to int) bool {
-	if !f.hex {
-		return false
-	}
-	i := from
-	if i < to && (text[i] == '-' || text[i] == '+') {
-		i++
-	}
-	return i+1 < to && text[i] == '0' && text[i+1] == 'x'
-}
-
-func judgeFloat[T text](f *FloatFormat, text T, from, to int) (float64, fault) {
+// judgeFloat reads a number, or a hexadecimal float where hexFloat is set, and judges it.
+func judgeFloat[T text](f *FloatFormat, text T, from, to int, hexFloat bool) (float64, fault) {
 	f.check()
-	p, flt := readNumber(&f.r, text, from, to, hexPrefixed(f, text, from, to))
+	p, flt := readNumber(&f.r, text, from, to, hexFloat)
 	if flt.kind != noFault {
 		return 0, flt
 	}
@@ -178,7 +161,7 @@ func judgeFloat[T text](f *FloatFormat, text T, from, to int) (float64, fault) {
 		return 0, syntaxFault(ReasonNaN, from)
 	}
 	value := nearest(text, from, to, p, f.width.bits())
-	if math.IsInf(value, 0) && p.kind != KindInfinity && !f.readsInfinity() {
+	if math.IsInf(value, 0) && p.kind != KindInfinity && (hexFloat || !f.readsInfinity()) {
 		return 0, constraintFault(ConstraintRefuseOverflow)
 	}
 	if f.b.set() {
@@ -222,11 +205,26 @@ func shifted(p parts, by int) parts {
 }
 
 func readFloat64[T text](f *FloatFormat, text T, from, to int, _ bool) (float64, fault) {
-	return judgeFloat(f, text, from, to)
+	return judgeFloat(f, text, from, to, false)
 }
 
 func readFloat32[T text](f *FloatFormat, text T, from, to int, _ bool) (float32, fault) {
-	value, flt := judgeFloat(f, text, from, to)
+	value, flt := judgeFloat(f, text, from, to, false)
+	return narrowed(value, flt, from)
+}
+
+func readHexFloat64[T text](f *FloatFormat, text T, from, to int, _ bool) (float64, fault) {
+	return judgeFloat(f, text, from, to, true)
+}
+
+func readHexFloat32[T text](f *FloatFormat, text T, from, to int, _ bool) (float32, fault) {
+	value, flt := judgeFloat(f, text, from, to, true)
+	return narrowed(value, flt, from)
+}
+
+// narrowed answers a float of the format's width as a float32, and refuses one that no float32
+// holds as [LimitWidth], at the text's start.
+func narrowed(value float64, flt fault, from int) (float32, fault) {
 	if flt.kind != noFault {
 		return 0, flt
 	}

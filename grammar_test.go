@@ -44,20 +44,14 @@ type parserOptions struct {
 }
 
 // A testParser asks the formats of one grammar's options and one set of a value's options: an
-// IntegerFormat, a DecimalFormat, and a FloatFormat of each width, of a number and of a hexadecimal
-// float. A FloatFormat that the options make none of answers the error that refused it.
-//
-// The reads of a hexadecimal float are the hub's hex-float: a format of AllowHexFloats, of no
-// special value and no based integer, asked a text that opens with "0x" after its sign. A text that
-// does not is refused at its opening, as the production refuses it, and a special value whole for
-// what it is, SPECIAL_VALUE under the grammar's AllowSpecialValues.
+// IntegerFormat, a DecimalFormat, and a FloatFormat of each width, whose methods read a number and
+// whose ParseHexFloat reads the hub's hex-float. A FloatFormat that the options make none of
+// answers the error that refused it.
 type testParser struct {
 	integer  *number.IntegerFormat
 	decimal  *number.DecimalFormat
-	floats   [4]*number.FloatFormat
-	floatErr [4]error
-	plus     bool
-	special  bool
+	floats   [2]*number.FloatFormat
+	floatErr [2]error
 }
 
 var standardParser = must(newParser(grammar{}, parserOptions{}))
@@ -111,19 +105,18 @@ func newParser(g grammar, o parserOptions) (testParser, error) {
 		p.floats[i], p.floatErr[i] = number.NewFloatFormat(number.FloatOptions{
 			AllowPlusSign: t.AllowPlusSign, AllowLeadingPoint: t.AllowLeadingPoint,
 			AllowSeparators:    t.AllowSeparators,
-			AllowRadixPrefixes: t.AllowRadixPrefixes && i < 2,
-			AllowSpecialValues: t.AllowSpecialValues && i < 2,
+			AllowRadixPrefixes: t.AllowRadixPrefixes,
+			AllowSpecialValues: t.AllowSpecialValues,
 			AllowLeadingZeros:  t.AllowLeadingZeros,
 			RefuseExponent:     t.RefuseExponent, MinLength: figureOf(t.MinLength),
 			MaxLength: figureOf(t.MaxLength), MaxIntegerDigits: figureOf(t.MaxIntegerDigits),
 			MaxDecimalIntegerDigits: figureOf(t.MaxDecimalIntegerDigits),
 			MaxFractionDigits:       figureOf(t.MaxFractionDigits),
-			Width:                   width, AllowHexFloats: i >= 2, RefuseOverflow: o.RefuseOverflow,
+			Width:                   width, RefuseOverflow: o.RefuseOverflow,
 			Min: o.Min, ExclusiveMin: o.ExclusiveMin, Max: o.Max, ExclusiveMax: o.ExclusiveMax,
 			MultipleOf: o.MultipleOf,
 		})
 	}
-	p.plus, p.special = t.AllowPlusSign, t.AllowSpecialValues
 	return p, nil
 }
 
@@ -131,57 +124,26 @@ func (p testParser) ParseInt64(text string) (int64, error)            { return p
 func (p testParser) ParseBigInt(text string) (*big.Int, error)        { return p.integer.Parse(text) }
 func (p testParser) ParseDecimal(text string) (number.Decimal, error) { return p.decimal.Parse(text) }
 
-func (p testParser) float(i int, text string) (float64, error) {
+func (p testParser) float(i int, text string, hexFloat bool) (float64, error) {
 	if p.floatErr[i] != nil {
 		return 0, p.floatErr[i]
 	}
-	v, err := p.floats[i].Parse(text)
-	if i < 2 {
-		return v, err
+	if hexFloat {
+		return number.ParseHexFloat(p.floats[i], text)
 	}
-	at := 0
-	if strings.HasPrefix(text, "-") || strings.HasPrefix(text, "+") {
-		at = 1
-	}
-	if strings.HasPrefix(text[at:], "0x") {
-		return v, err
-	}
-	var length *number.ConstraintError
-	if errors.As(err, &length) && (length.Constraint == number.ConstraintMinLength ||
-		length.Constraint == number.ConstraintMaxLength) {
-		return 0, err
-	}
-	var syntax *number.SyntaxError
-	if errors.As(err, &syntax) && (syntax.Reason == number.ReasonNaN ||
-		syntax.Reason == number.ReasonInfinity) && syntax.Index == 0 {
-		if p.special {
-			return 0, &number.SyntaxError{Reason: number.ReasonSpecialValue}
-		}
-		return 0, err
-	}
-	at = 0
-	if strings.HasPrefix(text, "-") || p.plus && strings.HasPrefix(text, "+") {
-		at = 1
-	}
-	if at < len(text) && text[at] == '0' {
-		at++
-	}
-	if at == len(text) {
-		return 0, &number.SyntaxError{Reason: number.ReasonEnd, Index: at}
-	}
-	return 0, &number.SyntaxError{Reason: number.ReasonCharacter, Index: at}
+	return p.floats[i].Parse(text)
 }
 
-func (p testParser) ParseFloat64(text string) (float64, error)  { return p.float(0, text) }
-func (p testParser) ParseHexFloat(text string) (float64, error) { return p.float(2, text) }
+func (p testParser) ParseFloat64(text string) (float64, error)  { return p.float(0, text, false) }
+func (p testParser) ParseHexFloat(text string) (float64, error) { return p.float(0, text, true) }
 
 func (p testParser) ParseFloat32(text string) (float32, error) {
-	v, err := p.float(1, text)
+	v, err := p.float(1, text, false)
 	return float32(v), err
 }
 
 func (p testParser) ParseHexFloat32(text string) (float32, error) {
-	v, err := p.float(3, text)
+	v, err := p.float(1, text, true)
 	return float32(v), err
 }
 

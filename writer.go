@@ -38,9 +38,12 @@ type DecimalWriterOptions struct {
 // number, and reads back to the value once rounded. A writer never changes, and may be used by many
 // goroutines at once. Its zero value panics wherever it is used: [NewDecimalWriter] makes one.
 //
-// A text longer than 2^29 - 24 code points, 536,870,888, is refused before any of it is built, as a
-// [*ConstraintError] of [ConstraintMaxLength] whose Count is the text's length and whose Bound is
-// that figure, which no option moves. Such a text is of a vast exponent, positive where
+// A text longer than 2^29 - 24 code points, 536,870,888, is refused before any of it is built. No
+// option moves that figure, so it is no constraint: the error is a plain one of Go's errors
+// package, of no refusal type of this library, and errors.As finds no [*ConstraintError],
+// [*SyntaxError] or [*LimitError] in it. Its message holds the text's length and the figure, and
+// nothing of the value. [DecimalWriter.Writable] answers false for such a value, and makes no
+// error; a writer has no WriteRefusal to call. Such a text is of a vast exponent, positive where
 // MaxIntegerDigits is not set, or negative where MaxFractionDigits is not. The figure is the one
 // the hub gives the writer of decimal-text, so that every host writes the same texts.
 type DecimalWriter struct {
@@ -206,9 +209,9 @@ func increment(digits string) (string, bool) {
 // The digits before the point of a value rounded.
 func (r rounded) integerDigits() int64 { return max(int64(len(r.digits))-r.places, 0) }
 
-// judge refuses a value of more integer digits, once rounded, than MaxIntegerDigits, and then one
-// whose text is longer than writtenLimit. It counts them from the exponent where that is positive,
-// before any is written, and answers the text's length.
+// judge refuses a value of more integer digits, once rounded, than MaxIntegerDigits. It counts them
+// from the exponent where that is positive, before any is written, and answers the text's length,
+// which the caller holds to writtenLimit.
 func (w *DecimalWriter) judge(d Decimal) (rounded, int64, fault) {
 	w.check()
 	if w.maxInteger != 0 && d.digits != "" && d.exponent >= 0 {
@@ -222,20 +225,21 @@ func (w *DecimalWriter) judge(d Decimal) (rounded, int64, fault) {
 		return rounded{}, 0, fault{kind: constraintKind, constraint: ConstraintMaxIntegerDigits,
 			bound: w.maxInteger}
 	}
-	length := r.lay(w, d.exponent)
-	if length > writtenLimit {
-		return rounded{}, length, lengthFault(ConstraintMaxLength, writtenLimit)
-	}
-	return r, length, fault{}
+	return r, r.lay(w, d.exponent), fault{}
 }
 
 // Append writes a decimal, and refuses one of more integer digits, once rounded, than
 // MaxIntegerDigits, as a [*ConstraintError] whose Bound is the figure, and then one whose text is
-// longer than 2^29 - 24 code points. A refused write answers dst as it is.
+// longer than 2^29 - 24 code points, by a plain error ([DecimalWriter]). A refused write answers dst
+// as it is.
 func (w *DecimalWriter) Append(dst []byte, value Decimal) ([]byte, error) {
 	r, length, flt := w.judge(value)
 	if flt.kind != noFault {
-		return dst, flt.errCounted(length)
+		return dst, flt.err()
+	}
+	if length > writtenLimit {
+		return dst, fmt.Errorf("number: the text is %d code points, more than the %d that a "+
+			"DecimalWriter writes", length, writtenLimit)
 	}
 	dst = slices.Grow(dst, int(length))
 	if r.negative {
@@ -268,6 +272,6 @@ func (w *DecimalWriter) Append(dst []byte, value Decimal) ([]byte, error) {
 
 // Writable reports whether [DecimalWriter.Append] writes a value. It makes no error.
 func (w *DecimalWriter) Writable(value Decimal) bool {
-	_, _, flt := w.judge(value)
-	return flt.kind == noFault
+	_, length, flt := w.judge(value)
+	return flt.kind == noFault && length <= writtenLimit
 }

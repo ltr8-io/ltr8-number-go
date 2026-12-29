@@ -360,6 +360,103 @@ func (f *FloatFormat) TryParseFloat32Bytes(text []byte, from, to int) (float32, 
 	return tryParseWith(f, text, from, to, readFloat32[[]byte])
 }
 
+// ParseHexFloat reads C's hexadecimal floating constant, "0x1.8p3", its 'p' exponent required, to
+// the nearest float of the format's width, as a float64 that holds it. The format's options are its
+// own: its sign, separators and leading point, its lengths, bounds, step and ReadRefusal. Its 'p' is
+// no exponent of a number, which RefuseExponent does not refuse, and a run of its digits is held to
+// no bound on digits. It reads a hexadecimal float alone: "1.5" is refused [ReasonCharacter] at 0.
+// It holds no special value, and refuses one whole [ReasonNaN] or [ReasonInfinity] at its start,
+// and [ReasonSpecialValue] under AllowSpecialValues. It reads no infinity, and refuses a text that
+// rounds to one [ConstraintRefuseOverflow] under every option.
+//
+// It is a function of the package, and not a method, so that a format has one read of each shape
+// for a float64: a caller who binds by the signature finds [FloatFormat.Parse].
+func ParseHexFloat(f *FloatFormat, text string) (float64, error) {
+	return parseWith(f, text, 0, len(text), readHexFloat64[string], refuseFloat[string])
+}
+
+// TryParseHexFloat is [ParseHexFloat] that answers false in place of an error. It makes none.
+func TryParseHexFloat(f *FloatFormat, text string) (float64, bool) {
+	return tryParseWith(f, text, 0, len(text), readHexFloat64[string])
+}
+
+// ValidHexFloat reports whether [ParseHexFloat] reads a text. It makes no error and builds no
+// value.
+func ValidHexFloat(f *FloatFormat, text string) bool {
+	return validWith(f, text, 0, len(text), readHexFloat64[string])
+}
+
+// ParseHexFloatRange is [ParseHexFloat] of the range [from, to) of a text, whose indexes count from
+// the text's start. A range out of order or past len(text) panics.
+func ParseHexFloatRange(f *FloatFormat, text string, from, to int) (float64, error) {
+	return parseWith(f, text, from, to, readHexFloat64[string], refuseFloat[string])
+}
+
+// TryParseHexFloatRange is [ParseHexFloatRange] that answers false in place of an error. It makes
+// none.
+func TryParseHexFloatRange(f *FloatFormat, text string, from, to int) (float64, bool) {
+	return tryParseWith(f, text, from, to, readHexFloat64[string])
+}
+
+// ValidHexFloatRange reports whether [ParseHexFloatRange] reads a text. It makes no error and
+// builds no value.
+func ValidHexFloatRange(f *FloatFormat, text string, from, to int) bool {
+	return validWith(f, text, from, to, readHexFloat64[string])
+}
+
+// ParseHexFloatBytes is [ParseHexFloat] of the range [from, to) of octets, whose indexes count from
+// the start of text. A range out of order or past len(text) panics.
+func ParseHexFloatBytes(f *FloatFormat, text []byte, from, to int) (float64, error) {
+	return parseWith(f, text, from, to, readHexFloat64[[]byte], refuseFloat[[]byte])
+}
+
+// TryParseHexFloatBytes is [ParseHexFloatBytes] that answers false in place of an error. It makes
+// none.
+func TryParseHexFloatBytes(f *FloatFormat, text []byte, from, to int) (float64, bool) {
+	return tryParseWith(f, text, from, to, readHexFloat64[[]byte])
+}
+
+// ValidHexFloatBytes reports whether [ParseHexFloatBytes] reads a text. It makes no error and
+// builds no value.
+func ValidHexFloatBytes(f *FloatFormat, text []byte, from, to int) bool {
+	return validWith(f, text, from, to, readHexFloat64[[]byte])
+}
+
+// ParseHexFloat32 reads a hexadecimal float as [ParseHexFloat] does, to a float32, and refuses one
+// whose float no float32 holds as [LimitWidth].
+func ParseHexFloat32(f *FloatFormat, text string) (float32, error) {
+	return parseWith(f, text, 0, len(text), readHexFloat32[string], refuseFloat[string])
+}
+
+// TryParseHexFloat32 is [ParseHexFloat32] that answers false in place of an error. It makes none.
+func TryParseHexFloat32(f *FloatFormat, text string) (float32, bool) {
+	return tryParseWith(f, text, 0, len(text), readHexFloat32[string])
+}
+
+// ParseHexFloat32Range is [ParseHexFloat32] of the range [from, to) of a text, whose indexes count
+// from the text's start. A range out of order or past len(text) panics.
+func ParseHexFloat32Range(f *FloatFormat, text string, from, to int) (float32, error) {
+	return parseWith(f, text, from, to, readHexFloat32[string], refuseFloat[string])
+}
+
+// TryParseHexFloat32Range is [ParseHexFloat32Range] that answers false in place of an error. It
+// makes none.
+func TryParseHexFloat32Range(f *FloatFormat, text string, from, to int) (float32, bool) {
+	return tryParseWith(f, text, from, to, readHexFloat32[string])
+}
+
+// ParseHexFloat32Bytes is [ParseHexFloat32] of the range [from, to) of octets, whose indexes count
+// from the start of text. A range out of order or past len(text) panics.
+func ParseHexFloat32Bytes(f *FloatFormat, text []byte, from, to int) (float32, error) {
+	return parseWith(f, text, from, to, readHexFloat32[[]byte], refuseFloat[[]byte])
+}
+
+// TryParseHexFloat32Bytes is [ParseHexFloat32Bytes] that answers false in place of an error. It
+// makes none.
+func TryParseHexFloat32Bytes(f *FloatFormat, text []byte, from, to int) (float32, bool) {
+	return tryParseWith(f, text, from, to, readHexFloat32[[]byte])
+}
+
 // Parse reads a fraction to a *big.Rat, in its lowest terms, which the caller may change.
 func (f *RationalFormat) Parse(text string) (*big.Rat, error) {
 	return parseWith(f, text, 0, len(text), readRat[string], refuseRational[string])
