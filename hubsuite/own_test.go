@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // ── the made-up hub ─────────────────────────────────────────────────────────────────────────
@@ -317,6 +318,19 @@ func madeCountFields(v any) (any, error) {
 	return map[string]any{"n": c.N}, nil
 }
 
+// madeCountFieldsAsk is the fields of a count, by its accessor asked through the Asker.
+func madeCountFieldsAsk(v any, ask *Asker) (any, error) {
+	c, ok := v.(Count)
+	if !ok {
+		return nil, fmt.Errorf("a %T, not a Count", v)
+	}
+	out, err := ask.Call(Count.Int, c)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"n": out[0]}, nil
+}
+
 func madeCountOptions(options map[string]any, callers *Callers) (any, error) {
 	o := CountOptions{AllowPlus: options["allow_plus"] == true}
 	for name, into := range map[string]**int64{"min_length": &o.MinLength, "max_length": &o.MaxLength,
@@ -461,11 +475,13 @@ func madeCountFormat() *FormatAdapter {
 			{"Append", func(_, held any) ([]any, bool) { return []any{held}, true }, "Writable", nil},
 			{"AppendInt", func(fields, _ any) ([]any, bool) { return []any{fields.(map[string]any)["n"]}, true }, "WritableInt", nil},
 			{Name: "CountOctets", Func: CountOctets, Args: func(fields, _ any) ([]any, bool) { return []any{fields.(map[string]any)["n"]}, true }},
+			{Name: "CountText", Func: CountText, Args: func(fields, _ any) ([]any, bool) { return []any{fields.(map[string]any)["n"]}, true }},
 		},
-		WriteText: &WriteText{"AppendString", "WritableString"},
-		Refusals:  [2]reflect.Type{reflect.TypeFor[CountReadRefusal](), reflect.TypeFor[CountWriteRefusal]()},
-		Callers:   func(r, w *Caller) (any, any) { return madeCallerRead{r}, madeCallerWrite{w} },
-		Handed:    madeHanded,
+		UnderNoOption: map[string]string{"CountText": "a function of the value alone"},
+		WriteText:     &WriteText{"AppendString", "WritableString"},
+		Refusals:      [2]reflect.Type{reflect.TypeFor[CountReadRefusal](), reflect.TypeFor[CountWriteRefusal]()},
+		Callers:       func(r, w *Caller) (any, any) { return madeCallerRead{r}, madeCallerWrite{w} },
+		Handed:        madeHanded,
 		RefusalTypes: map[Kind]reflect.Type{
 			KindSyntax:     reflect.TypeFor[*CountSyntaxError](),
 			KindConstraint: reflect.TypeFor[*CountConstraintError](),
@@ -474,7 +490,7 @@ func madeCountFormat() *FormatAdapter {
 		},
 		OptionsRefusal: reflect.TypeOf(errors.New("")),
 		Value:          func(fields any) (any, error) { return Count{fields.(map[string]any)["n"].(int64)}, nil },
-		Fields:         madeCountFields,
+		FieldsAsk:      madeCountFieldsAsk,
 		Around:         madeAround.strings,
 		AroundOctets:   madeAround.octets,
 		Continues:      madeAround.continues,
@@ -623,9 +639,10 @@ func madeAdapter() *Adapter {
 				MoreRequired: func(*Case) []string { return []string{"DigitName"} },
 			},
 		},
-		Counts:   madeCounts,
-		SetAside: map[string]string{"Count.Digits": "a method of the value a read answers, which no case states"},
-		Refusal:  madeRefusal,
+		Counts:     madeCounts,
+		SetAside:   map[string]string{"Count.Digits": "a method of the value a read answers, which no case states; TestEachExportIsAskedOrSetAside"},
+		FieldsAsks: []string{"Count.Int"},
+		Refusal:    madeRefusal,
 		Declared: map[string]string{capLone: "a Go string is of bytes, and holds no lone surrogate",
 			"SURROGATE": "a Go string holds no lone surrogate, which a word of the reason holds"},
 		Wraps: map[reflect.Type][]reflect.Type{reflect.TypeFor[*PairSyntaxError](): {reflect.TypeFor[*WordSyntaxError]()}},
@@ -705,9 +722,9 @@ var madeCounts = Counts{Run: 53, Skipped: map[string]int{capLone: 2, "SURROGATE"
 	"WritableInt":                                             52,
 	"WritableInt again":                                       6,
 	"WritableString":                                          77,
-	"by NewCountFormat":                                       1289,
+	"by NewCountFormat":                                       1306,
 	"by NewCountFormat with the reader's refusals":            1289,
-	"by StandardCount":                                        680,
+	"by StandardCount":                                        687,
 	"by the package":                                          30,
 	"read again":                                              2,
 	"read back":                                               10,
@@ -731,6 +748,9 @@ var madeCounts = Counts{Run: 53, Skipped: map[string]int{capLone: 2, "SURROGATE"
 	"ParsePairRange(among no UTF-8)":                          3,
 	"ParsePairRange(among what it reads)":                     3,
 	"ParseCount(a string)":                                    85,
+	"CountText":                                               22,
+	"CountText again":                                         2,
+	"Count.Int":                                               801,
 }}
 
 // madeHub is the made-up hub written under a directory of the test's, opened by the adapter.
@@ -861,6 +881,8 @@ var madePlants = []struct{ hold, bug, words string }{
 	{"a write that is a function", "count-octets-wrong", `NewCountFormat.CountOctets wrote "+5", expected "5"`},
 	{"a refusal that wraps", "unwrap-foreign", "the refusal *hubsuite_test.PairSyntaxError holds an error inside it, a *errors.errorString, which the adapter does not state it may"},
 	{"a refusal that wraps", "pair-inner-unmoved", "choice-pairs.r.2: the package.ParsePairRange(among no UTF-8)'s refusal holds syntax CHARACTER at 0 inside it, and the text read whole syntax CHARACTER at 5"},
+	{"a refusal that wraps", "pair-inner-fewer", "ParsePairRange(among no UTF-8)'s refusal holds 0 refusals inside it, and 1 of the text read whole"},
+	{"a refusal that wraps", "pair-inner-name", "ParsePairRange(among no UTF-8)'s refusal holds syntax EMPTY at 5 inside it, and the text read whole syntax CHARACTER at 5"},
 	{"a refusal that wraps", "pair-inner-leak", "ParsePair(a string)'s refusal the error.word.held"},
 	{"one caller refusal alone", "write-asks-read", "NewCountFormat with the reader's read refusal alone.AppendString(into room) refused with syntax CHARACTER: the reader's caller refusal, and not the library's"},
 	{"one caller refusal alone", "read-asks-write", "NewCountFormat with the reader's write refusal alone.Parse(a string) refused with syntax CHARACTER: the reader's caller refusal, and not the library's"},
@@ -2106,6 +2128,31 @@ func TestAConstraintInForceByARuleIsStated(t *testing.T) {
 	if !holding(l.notes, "NOT HELD: count: min_length is in force where a case does not set it, by the adapter's rule: made up") {
 		t.Fatal(l.notes)
 	}
+	// The entry is one claim of the header's count.
+	claims := func(l *Line) string {
+		for _, n := range l.notes {
+			if strings.Contains(n, " claims of the adapter") {
+				return n
+			}
+		}
+		return ""
+	}
+	without := openHub(madeAdapter(), madeSuitePlanted(t, p)).run(true, true, nil)
+	var n, m int
+	fmt.Sscanf(claims(l), "NOT HELD: %d claims", &n)
+	fmt.Sscanf(claims(without), "NOT HELD: %d claims", &m)
+	if n != m+1 {
+		t.Errorf("%d claims with the entry, and %d without", n, m)
+	}
+}
+
+// A format whose adapter names no hidden parts is listed under NOT HELD: a copy of every other
+// character of the input is held by no hold.
+func TestAFormatOfNoHiddenPartsIsListed(t *testing.T) {
+	l := madeHub(t, func(a *Adapter) { a.Formats["word"].HiddenParts = nil }).run(true, true, nil)
+	if !holding(l.notes, "NOT HELD: word: the adapter names no part of the input a refusal must not hold whatever its length") || !holding(l.notes, "as a copy of every other character") {
+		t.Error(l.notes)
+	}
 }
 
 // A figure of several named values, as a size of bits and signedness, is the same only where each
@@ -2234,7 +2281,7 @@ func TestARunIsJudgedByMovingItAndByTheWordsOfOtherCases(t *testing.T) {
 		}, false, false, 1},
 	} {
 		before := maps.Clone(h.tally.unheld)
-		judged, moved := h.movesBy(c, each.label, each.do)("abC")
+		judged, moved := h.movesBy(c, each.label, string(c.Input), each.do)("abC")
 		counted := 0
 		for words, n := range h.tally.unheld {
 			if strings.Contains(words, "are taken as the library's own words") {
@@ -2245,6 +2292,18 @@ func TestARunIsJudgedByMovingItAndByTheWordsOfOtherCases(t *testing.T) {
 			t.Errorf("%s: judged %v, moved %v, counted %d", each.label, judged, moved, counted)
 		}
 	}
+	// A run of octets of no UTF-8 is moved octet by octet, and stays no UTF-8: a library that
+	// refuses UTF-8 otherwise refuses the moved octets alike.
+	octets := &Case{ID: "a run of octets", Format: "word", HasOctets: true, Octets: []byte("xab\xffC"), Refused: map[string]any{}}
+	copied := func(text string) *outcome {
+		if utf8.ValidString(text) {
+			return refused(9, "valid")
+		}
+		return refused(0, text)
+	}
+	if judged, moved := h.movesBy(octets, "octets", string(octets.Octets), copied)("ab\xffC"); !judged || !moved {
+		t.Errorf("a run of no UTF-8: judged %v, moved %v", judged, moved)
+	}
 }
 
 // A run of three code points of the text a write would write is no leak of the refusal's: the
@@ -2254,6 +2313,119 @@ func TestARunOfTheTextAWriteWouldWriteIsListed(t *testing.T) {
 	l := madeHub(t).run(true, true, nil)
 	if faults := madeFaults(l); len(faults) > 0 || !holding(l.notes, "a write's refusal is held to no run of three code points of the text it writes") {
 		t.Error(faults, l.notes)
+	}
+}
+
+// Of an octets case, a run of three code points of its octets that a refusal's words hold is
+// moved in the octets: fixed words that share it pass, and a copy of three octets of the input
+// fails.
+func TestARunOfAnOctetsCaseIsMovedInTheOctets(t *testing.T) {
+	p := madeSuitePlant{"count-reads.json", `"octets": "c3", "refused": {"reason": "CHARACTER", "index": 0}`, `"octets": "31323334c3", "refused": {"reason": "CHARACTER", "index": 4}`, ""}
+	root := madeSuitePlanted(t, p)
+	leaks := func(l *Line) []string {
+		return slices.DeleteFunc(slices.Clone(l.faults), func(f string) bool {
+			return !strings.Contains(f, "count-reads.octets.2") || !strings.Contains(f, "holds")
+		})
+	}
+	if l := openHub(madeAdapter(), root).run(true, true, nil); !l.ok() {
+		t.Fatal(l.faults, l.failed)
+	}
+	t.Run("fixed words", func(t *testing.T) {
+		planted(t, "fixed-digits")
+		if l := openHub(madeAdapter(), root).run(true, true, nil); len(leaks(l)) > 0 || len(l.failed) > 0 {
+			t.Error(leaks(l), l.failed)
+		}
+	})
+	t.Run("a copy", func(t *testing.T) {
+		planted(t, "leak-octets-three")
+		if l := openHub(madeAdapter(), root).run(true, true, nil); !holding(l.failed["count-reads.octets.2"], "holds a run of three code points") {
+			t.Error(l.failed)
+		}
+	})
+}
+
+// A read whose receiver takes no caller's refusal is stated so, and is then held to give the
+// library's own refusal of the format with the reader's: one stated so that hands the caller's
+// refusal is a fault, and one not stated so that gives the library's is a fault.
+func TestAReadWhoseReceiverTakesNoCallerIsStated(t *testing.T) {
+	noCaller := func(a *Adapter) {
+		for i, r := range a.Formats["count"].Reads {
+			if r.Name == "ParseCount" {
+				a.Formats["count"].Reads[i].NoCaller = "made up"
+			}
+		}
+	}
+	t.Run("not stated", func(t *testing.T) {
+		planted(t, "grammar-no-caller")
+		if l := madeHub(t).run(true, true, nil); !holding(madeFaults(l), "with the reader's refusals.ParseCount(a string) refused with syntax CHARACTER: the library's refusal, and not the reader's caller refusal") {
+			t.Error(madeFaults(l))
+		}
+	})
+	t.Run("stated", func(t *testing.T) {
+		planted(t, "grammar-no-caller")
+		if l := madeHub(t, noCaller).run(true, true, nil); !l.ok() {
+			t.Error(madeFaults(l))
+		}
+	})
+	t.Run("stated wrongly", func(t *testing.T) {
+		if l := madeHub(t, noCaller).run(true, true, nil); !holding(madeFaults(l), "with the reader's refusals.ParseCount(a string) refused with syntax CHARACTER: the reader's caller refusal, and not the library's") {
+			t.Error(madeFaults(l))
+		}
+	})
+	t.Run("a Receiver that panics", func(t *testing.T) {
+		panics := func(a *Adapter) {
+			for i, r := range a.Formats["count"].Reads {
+				if r.Name == "ParseCount" {
+					a.Formats["count"].Reads[i].Receiver = func(any) any { panic("no grammar") }
+				}
+			}
+		}
+		if l := madeHub(t, panics).run(true, true, nil); !holding(madeFaults(l), "the adapter's Receiver made no receiver of the *hubsuite_test.CountFormat: panicked: no grammar") {
+			t.Error(madeFaults(l)[:min(4, len(madeFaults(l)))])
+		}
+	})
+}
+
+// A read or a write stated under no option is held, of a case that sets options, to the standard
+// format's answer and not to the case's: one not stated so fails the cases its options refuse,
+// and one stated so whose answer changes with the options is a fault.
+func TestAnEntryUnderNoOptionIsHeldToTheStandardFormat(t *testing.T) {
+	if l := madeHub(t).run(true, true, nil); !l.ok() || !holding(l.notes, "count: CountText, under no option (a function of the value alone), held to the standard format's answer in") {
+		t.Fatal(madeFaults(l), l.notes)
+	}
+	unstated := func(a *Adapter) { a.Formats["count"].UnderNoOption = nil }
+	if l := madeHub(t, unstated).run(true, true, nil); !holding(madeFaults(l), "count-writes.w.4: NewCountFormat.CountText wrote \"50\", expected constraint max") {
+		t.Error(madeFaults(l))
+	}
+	wrong := func(a *Adapter) { a.Formats["count"].UnderNoOption["AppendInt"] = "made up" }
+	if l := madeHub(t, wrong).run(true, true, nil); !holding(madeFaults(l), "AppendInt(into room) is stated under no option, and refused with a *hubsuite_test.CountConstraintError under the case's options, and answered") {
+		t.Error(madeFaults(l))
+	}
+}
+
+// An accessor the adapter's FieldsAsk asks through the Asker is asked, and counted: one it no
+// longer reaches is a fault of the figures. An export set aside names the port's test that holds
+// it, which the port has.
+func TestAnAccessorOfFieldsIsCountedAndASetAsideNamesATest(t *testing.T) {
+	if l := madeHub(t).run(true, true, nil); !l.ok() || slices.ContainsFunc(l.notes, func(n string) bool { return strings.Contains(n, "Count.Int") && strings.Contains(n, "NOT HELD") }) {
+		t.Fatal(madeFaults(l), l.notes)
+	}
+	unreached := func(a *Adapter) { a.Formats["count"].FieldsAsk, a.Formats["count"].Fields = nil, madeCountFields }
+	if l := madeHub(t, unreached).run(true, true, nil); !holding(l.faults, "the adapter states Count.Int asked by FieldsAsk, and the run's FieldsAsk never asked it") {
+		t.Error(l.faults)
+	}
+	unstated := func(a *Adapter) { a.FieldsAsks = nil }
+	if l := madeHub(t, unstated).run(true, true, nil); !holding(l.faults, "FieldsAsk asked Count.Int, which the adapter's FieldsAsks does not state") {
+		t.Error(l.faults)
+	}
+	for reason, words := range map[string]string{
+		"made up":                      "the adapter sets aside Count.Digits, and names no test of the port that holds it",
+		"made up; TestNoSuchTestAtAll": "the adapter sets aside Count.Digits, held by TestNoSuchTestAtAll, which is no test of the port",
+	} {
+		l := madeHub(t, func(a *Adapter) { a.SetAside["Count.Digits"] = reason }).run(true, true, nil)
+		if !holding(l.faults, words) {
+			t.Error(reason, l.faults)
+		}
 	}
 }
 

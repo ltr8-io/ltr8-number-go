@@ -5,8 +5,12 @@ package hubsuite_test
 
 import (
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -248,6 +252,17 @@ func (h *Hub) exportFaults(l *Line) []string {
 	if err != nil {
 		return []string{"the library's source: " + err.Error()}
 	}
+	var fieldsFaults []string
+	for _, n := range a.FieldsAsks {
+		if !h.tally.byFields[n] {
+			fieldsFaults = append(fieldsFaults, fmt.Sprintf("the adapter states %s asked by FieldsAsk, and the run's FieldsAsk never asked it", n))
+		}
+	}
+	for _, n := range sortedKeys(h.tally.byFields) {
+		if !slices.Contains(a.FieldsAsks, n) {
+			fieldsFaults = append(fieldsFaults, fmt.Sprintf("FieldsAsk asked %s, which the adapter's FieldsAsks does not state", n))
+		}
+	}
 	asked := map[string]bool{}
 	for _, fa := range a.Formats {
 		asked[factoryName(fa)] = true
@@ -301,7 +316,9 @@ func (h *Hub) exportFaults(l *Line) []string {
 			faults = append(faults, fmt.Sprintf("the export %s is neither asked nor set aside", n))
 		}
 	}
+	tests := portTests(a.Source)
 	for _, n := range sortedKeys(a.SetAside) {
+		named := testName.FindString(a.SetAside[n])
 		switch {
 		case !names[n]:
 			faults = append(faults, fmt.Sprintf("the adapter sets aside %s, which the package does not export", n))
@@ -309,6 +326,10 @@ func (h *Hub) exportFaults(l *Line) []string {
 			faults = append(faults, fmt.Sprintf("the adapter sets aside %s, which the run asks", n))
 		case a.SetAside[n] == "":
 			faults = append(faults, fmt.Sprintf("the adapter sets aside %s, and not why", n))
+		case named == "":
+			faults = append(faults, fmt.Sprintf("the adapter sets aside %s, and names no test of the port that holds it", n))
+		case !tests[named]:
+			faults = append(faults, fmt.Sprintf("the adapter sets aside %s, held by %s, which is no test of the port", n, named))
 		}
 	}
 	for _, name := range sortedKeys(a.Formats) {
@@ -329,7 +350,7 @@ func (h *Hub) exportFaults(l *Line) []string {
 			}
 		}
 	}
-	return faults
+	return append(faults, fieldsFaults...)
 }
 
 // notes is what the adapter leaves unset or unasked, each a line a reader of the run can check.
@@ -338,6 +359,37 @@ func (h *Hub) exportFaults(l *Line) []string {
 // port nothing, the forms a read has not, the holds of a destination a write that is a function
 // is not asked, the values each write's Args declined, and each container a refusal held that the
 // walk read in part. Then, apart, the sections whose tables the reader reads and holds.
+// testName is the name of a test of the port, as a reason for an export set aside names it.
+var testName = regexp.MustCompile(`\bTest[A-Z0-9_]\w*`)
+
+// portTests is the names of the tests of the port: of the test files of the library's directory
+// and those within it, or of the directory of its one file.
+func portTests(source string) map[string]bool {
+	tests := map[string]bool{}
+	root := source
+	if info, err := os.Stat(source); err == nil && !info.IsDir() {
+		root = filepath.Dir(source)
+	}
+	declared := regexp.MustCompile(`(?m)^func (Test[A-Z0-9_]\w*)\(t \*testing\.T\)`)
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return nil
+		case d.IsDir() && path != root && strings.HasPrefix(d.Name(), "."):
+			return filepath.SkipDir
+		case d.IsDir() || !strings.HasSuffix(path, "_test.go"):
+			return nil
+		}
+		if data, err := os.ReadFile(path); err == nil {
+			for _, m := range declared.FindAllStringSubmatch(string(data), -1) {
+				tests[m[1]] = true
+			}
+		}
+		return nil
+	})
+	return tests
+}
+
 func (h *Hub) notes(l *Line) []string {
 	var out, claimed []string
 	a := h.adapter
@@ -370,7 +422,7 @@ func (h *Hub) notes(l *Line) []string {
 			claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: no accepted text was read with the adapter's Continues beside it, so that they are not held to be characters the format reads", name))
 		}
 		if fa.HiddenParts == nil {
-			claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: the adapter names no part of the input a refusal must not hold whatever its length, so that a run of one or two code points of printable ASCII, apart from the whole text, is held by no hold", name))
+			claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: the adapter names no part of the input a refusal must not hold whatever its length, so that a run of one or two code points of printable ASCII, apart from the whole text, as a copy of every other character, is held by no hold", name))
 		} else {
 			claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: the parts of the input a refusal must not hold whatever their length are the adapter's, %s, which the reader cannot judge", name, funcName(fa.HiddenParts)))
 		}
@@ -382,6 +434,10 @@ func (h *Hub) notes(l *Line) []string {
 				claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: the write %s is a function, which takes no destination: dst's octets kept, dst given back as it was on a refusal, and nothing written past its length are not asked of it", name, w.Name))
 			}
 		}
+	}
+	for _, name := range sortedKeys(h.tally.underNoOption) {
+		format, entry, _ := strings.Cut(name, ": ")
+		out = append(out, fmt.Sprintf("%s: %s, under no option (%s), held to the standard format's answer in %d asks of a case of options", format, entry, h.adapter.Formats[format].UnderNoOption[entry], h.tally.underNoOption[name]))
 	}
 	for _, name := range sortedKeys(h.tally.declined) {
 		format, write, _ := strings.Cut(name, ": ")
@@ -398,6 +454,11 @@ func (h *Hub) notes(l *Line) []string {
 	}
 	for _, where := range sortedKeys(h.tally.cut) {
 		claimed = append(claimed, fmt.Sprintf("NOT HELD: %s held more than %d items, and was read to them, %d times", where, walkBound, h.tally.cut[where]))
+	}
+	for _, name := range sortedKeys(a.Formats) {
+		for _, option := range sortedKeys(a.Formats[name].Listing.InForce) {
+			claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: %s is in force where a case does not set it, by the adapter's rule: %s", name, option, a.Formats[name].Listing.InForce[option]))
+		}
 	}
 	if len(claimed) > 0 {
 		out = append(out, fmt.Sprintf("NOT HELD: %d claims of the adapter and objects the run read in part; no reader can hold them, and an assessor reads each against the hub's README and its capability declarations:", len(claimed)))
@@ -429,9 +490,6 @@ func (h *Hub) notes(l *Line) []string {
 	}
 	for _, name := range sortedKeys(a.Formats) {
 		fa := a.Formats[name]
-		for _, option := range sortedKeys(fa.Listing.InForce) {
-			out = append(out, fmt.Sprintf("NOT HELD: %s: %s is in force where a case does not set it, by the adapter's rule: %s", name, option, fa.Listing.InForce[option]))
-		}
 		// The methods set aside, one line for each reason.
 		why := map[string][]string{}
 		for _, m := range sortedKeys(fa.Unasked) {
@@ -439,6 +497,11 @@ func (h *Hub) notes(l *Line) []string {
 		}
 		for _, reason := range sortedKeys(why) {
 			out = append(out, fmt.Sprintf("%s: %s not asked: %s", name, strings.Join(why[reason], ", "), reason))
+		}
+		for _, r := range fa.Reads {
+			if r.NoCaller != "" {
+				out = append(out, fmt.Sprintf("%s: the read %s is held to the library's own refusal of the format with the reader's caller refusals: %s", name, r.Name, r.NoCaller))
+			}
 		}
 		if fa.Refusals[0] == nil {
 			out = append(out, name+": takes no caller's refusal")

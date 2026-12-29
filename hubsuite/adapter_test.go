@@ -460,9 +460,40 @@ func numWriterOptions(options map[string]any) (any, error) {
 func numBits64(v float64) string { return fmt.Sprintf("%016x", math.Float64bits(v)) }
 func numBits32(v float32) string { return fmt.Sprintf("%08x", math.Float32bits(v)) }
 
-func numDecimalFields(d number.Decimal) map[string]any {
-	return map[string]any{"unscaled": d.Unscaled().String(), "exponent": strconv.FormatInt(int64(d.Exponent()), 10)}
+func numDecimalFields(d number.Decimal, call numCaller) map[string]any {
+	return map[string]any{"unscaled": call(number.Decimal.Unscaled, d)[0].(*big.Int).String(),
+		"exponent": strconv.FormatInt(int64(call(number.Decimal.Exponent, d)[0].(int32)), 10)}
 }
+
+// A numCaller calls an accessor of the library: directly, or through the reader's Asker, so that
+// it is asked and counted.
+type numCaller func(fn any, args ...any) []any
+
+func numDirect(fn any, args ...any) []any {
+	in := make([]reflect.Value, len(args))
+	for i, a := range args {
+		in[i] = reflect.ValueOf(a)
+	}
+	var out []any
+	for _, r := range reflect.ValueOf(fn).Call(in) {
+		out = append(out, r.Interface())
+	}
+	return out
+}
+
+func numAsked(ask *Asker) numCaller {
+	return func(fn any, args ...any) []any {
+		got, err := ask.Call(fn, args...)
+		if err != nil {
+			panic(err)
+		}
+		return got
+	}
+}
+
+// numFieldsAsks is each accessor FieldsAsk asks through the Asker.
+var numFieldsAsks = []string{"Form.Kind", "Form.Sign", "Form.Digits", "Form.Radix", "Form.BigInt",
+	"Form.Fraction", "Form.Exponent", "Form.ExponentSign", "Decimal.Unscaled", "Decimal.Exponent"}
 
 // numDecimalValue is the Decimal of a case's unscaled and exponent; false where the exponent is
 // past an int32, which a Decimal's public exponent is.
@@ -480,9 +511,11 @@ func numDecimalValue(v any) (number.Decimal, bool) {
 }
 
 // numFormFields is a form as a case states it, the exact value of a float form made of its parts.
-func numFormFields(f number.Form) (map[string]any, error) {
-	m := map[string]any{"kind": string(f.Kind())}
-	if s := f.Sign(); s != "" {
+func numFormFields(f number.Form, call numCaller) (map[string]any, error) {
+	str := func(fn func(number.Form) string) string { return call(fn, f)[0].(string) }
+	kind := call(number.Form.Kind, f)[0].(number.Kind)
+	m := map[string]any{"kind": string(kind)}
+	if s := str(number.Form.Sign); s != "" {
 		m["sign"] = s
 	}
 	put := func(k, v string) {
@@ -490,23 +523,25 @@ func numFormFields(f number.Form) (map[string]any, error) {
 			m[k] = v
 		}
 	}
-	switch f.Kind() {
+	switch kind {
 	case number.KindInteger, number.KindBasedInteger:
-		m["digits"] = f.Digits()
-		if f.Kind() == number.KindBasedInteger {
-			m["radix"] = int64(f.Radix())
+		m["digits"] = str(number.Form.Digits)
+		if kind == number.KindBasedInteger {
+			m["radix"] = int64(call(number.Form.Radix, f)[0].(int))
 		}
-		v, err := f.BigInt()
+		got := call(number.Form.BigInt, f)
+		v, _ := got[0].(*big.Int)
+		err, _ := got[1].(error)
 		if err != nil {
 			return nil, fmt.Errorf("the form's integer: %w", err)
 		}
 		m["value"] = v.String()
 	case number.KindFloat:
-		put("integer", f.Digits())
-		put("fraction", f.Fraction())
-		put("exponent", f.Exponent())
-		put("exponent_sign", f.ExponentSign())
-		unscaled, exponent, ok := numExact(f.Sign() + f.Digits() + "." + f.Fraction() + "e" + f.ExponentSign() + numOrZero(f.Exponent()))
+		put("integer", str(number.Form.Digits))
+		put("fraction", str(number.Form.Fraction))
+		put("exponent", str(number.Form.Exponent))
+		put("exponent_sign", str(number.Form.ExponentSign))
+		unscaled, exponent, ok := numExact(str(number.Form.Sign) + str(number.Form.Digits) + "." + str(number.Form.Fraction) + "e" + str(number.Form.ExponentSign) + numOrZero(str(number.Form.Exponent)))
 		if !ok {
 			return nil, errors.New("the form's parts are no decimal")
 		}
@@ -515,9 +550,9 @@ func numFormFields(f number.Form) (map[string]any, error) {
 		}
 		m["unscaled"], m["scale"] = unscaled.String(), -exponent.Int64()
 	case number.KindNaN, number.KindInfinity:
-		m["kind"], m["special"] = "special-value", string(f.Kind())
+		m["kind"], m["special"] = "special-value", string(kind)
 	default:
-		return nil, fmt.Errorf("a form of the kind %q", f.Kind())
+		return nil, fmt.Errorf("a form of the kind %q", kind)
 	}
 	return m, nil
 }
@@ -531,16 +566,25 @@ func numOrZero(s string) string {
 
 // numFieldsOf is the library's value as a case states it.
 func numFieldsOf(kind string) func(v any) (any, error) {
-	return func(v any) (any, error) {
+	return func(v any) (any, error) { return numFieldsBy(kind, v, numDirect) }
+}
+
+// numFieldsAsk is numFieldsOf with the library's accessors asked through the Asker.
+func numFieldsAsk(kind string) func(v any, ask *Asker) (any, error) {
+	return func(v any, ask *Asker) (any, error) { return numFieldsBy(kind, v, numAsked(ask)) }
+}
+
+func numFieldsBy(kind string, v any, call numCaller) (any, error) {
+	{
 		switch x := v.(type) {
 		case number.Form:
-			return numFormFields(x)
+			return numFormFields(x, call)
 		case *big.Rat:
 			return map[string]any{"numerator": x.Num().String(), "denominator": x.Denom().String()}, nil
 		case [2]*big.Int:
 			return map[string]any{"numerator": x[0].String(), "denominator": x[1].String()}, nil
 		case [2]number.Decimal:
-			return map[string]any{"real": numDecimalFields(x[0]), "imaginary": numDecimalFields(x[1])}, nil
+			return map[string]any{"real": numDecimalFields(x[0], call), "imaginary": numDecimalFields(x[1], call)}, nil
 		case int64:
 			return strconv.FormatInt(x, 10), nil
 		case uint64:
@@ -548,7 +592,7 @@ func numFieldsOf(kind string) func(v any) (any, error) {
 		case *big.Int:
 			return x.String(), nil
 		case number.Decimal:
-			return numDecimalFields(x), nil
+			return numDecimalFields(x, call), nil
 		case float32:
 			return numBits32(x), nil
 		case float64:
@@ -1237,15 +1281,20 @@ func numComplexForm(f number.ComplexForm) map[string]any {
 	return m
 }
 
+// numNoCaller is why the grammar's reads take no caller's refusal.
+const numNoCaller = "a Grammar has the options of a text alone, and refuses by the library's own refusal"
+
 // numGrammarRead is the grammar's read of the form of a rational or a complex number, of the
 // grammar the case's format is made of.
 func numGrammarRead(kind string) Read {
 	if kind == "rational" {
 		return Read{Name: "ParseRational", Func: [3]any{number.Grammar.ParseRational}, Receiver: numGrammarOf,
-			Answer: func(v any, _ *Calls) (any, error) { return numRationalForm(v.(number.RationalForm)), nil }}
+			NoCaller: numNoCaller,
+			Answer:   func(v any, _ *Calls) (any, error) { return numRationalForm(v.(number.RationalForm)), nil }}
 	}
 	return Read{Name: "ParseComplex", Func: [3]any{number.Grammar.ParseComplex}, Receiver: numGrammarOf,
-		Answer: func(v any, _ *Calls) (any, error) { return numComplexForm(v.(number.ComplexForm)), nil }}
+		NoCaller: numNoCaller,
+		Answer:   func(v any, _ *Calls) (any, error) { return numComplexForm(v.(number.ComplexForm)), nil }}
 }
 
 // numFormOf is the form a case's text reads to under its options, read directly, or nil where
@@ -1597,7 +1646,7 @@ func numFormatAdapter(kind string) *FormatAdapter {
 		RefusalTypes:   numRefusalTypes,
 		OptionsRefusal: reflect.TypeOf(errors.New("")),
 		Value:          numValueOf(kind),
-		Fields:         numFieldsOf(kind),
+		FieldsAsk:      numFieldsAsk(kind),
 		Around:         [2]string{"\U0001F40D\xff", "\xfe\U0001F980"},
 		AroundOctets:   [2][]byte{[]byte("\xc2\xa7\xff"), []byte("\xfe\xe2\x80\xa0")},
 		Continues:      [2]string{"1", "0"},
@@ -1709,12 +1758,13 @@ func portAdapter() *Adapter {
 	return &Adapter{
 		Hub: "ltr8-number", Pin: hubPin, Root: "..", Fetched: ".references/hubs/ltr8-number",
 		Script: "../scripts/fetch-references.sh", Source: "..",
-		Formats: formats,
-		Counts:  numberCounts,
-		Members: numTypeMembers(),
+		Formats:    formats,
+		Counts:     numberCounts,
+		Members:    numTypeMembers(),
+		FieldsAsks: numFieldsAsks,
 		SetAside: map[string]string{
-			"NewDecimal":           "a maker of a value, which the adapter's Value asks of a case's fields",
-			"NewDecimalFromBigInt": "the same",
+			"NewDecimal":           "a maker of a value, which the adapter's Value asks of a case's fields; TestDecimalText",
+			"NewDecimalFromBigInt": "a maker of a value of a *big.Int; TestDecimalText",
 		},
 		Refusal: numRefusal,
 		Declared: map[string]string{
@@ -1800,25 +1850,25 @@ var numberCounts = Counts{
 		"ParseComplexValueRange(among characters past U+FFFF)":       5734,
 		"ParseComplex(a string)":                                     5734,
 		"Form.String":                                                2421,
-		"Form.Sign":                                                  2421,
-		"Form.Radix":                                                 2421,
-		"Form.Kind":                                                  2421,
+		"Form.Sign":                                                  6068,
+		"Form.Radix":                                                 2688,
+		"Form.Kind":                                                  4842,
 		"Form.Int64":                                                 2421,
-		"Form.Fraction":                                              2421,
+		"Form.Fraction":                                              4873,
 		"Form.Float64":                                               2421,
-		"Form.ExponentSign":                                          2421,
-		"Form.Exponent":                                              2421,
-		"Form.Digits":                                                2421,
+		"Form.ExponentSign":                                          4873,
+		"Form.Exponent":                                              4873,
+		"Form.Digits":                                                5941,
 		"Form.Decimal":                                               2421,
-		"Form.BigInt":                                                2421,
-		"Decimal.Unscaled":                                           2275,
+		"Form.BigInt":                                                3489,
+		"Decimal.Unscaled":                                           145251,
 		"Decimal.UnmarshalText":                                      2275,
 		"Decimal.UnmarshalJSON":                                      2275,
 		"Decimal.String":                                             2275,
 		"Decimal.Sign":                                               2275,
 		"Decimal.MarshalText":                                        2275,
 		"Decimal.MarshalJSON":                                        2275,
-		"Decimal.Exponent":                                           2275,
+		"Decimal.Exponent":                                           145251,
 		"Decimal.Cmp":                                                2275,
 		"ComplexForm.String":                                         492,
 		"ComplexForm.RealSign":                                       492,

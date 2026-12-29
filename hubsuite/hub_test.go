@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -743,7 +744,7 @@ func countCase(h *Hub, raw map[string]any, c *Case, out map[string]int) {
 		for _, w := range fa.Writes {
 			if _, ok := w.Args(fields, held); ok && w.Func != nil {
 				asked = true
-				ask(w.Name, under)
+				ask(w.Name, valueAlone(fa, w.Func, under))
 			} else if ok {
 				asked = true
 				ask(w.Name+"("+dstRoom+")", under)
@@ -893,7 +894,9 @@ func byFaults(stated, found map[string]int) []string {
 	}
 	for _, name := range sortedKeys(over) {
 		for _, callers := range []string{name + " with the reader's refusals", name + " with the reader's read refusal alone"} {
-			if n, ok := over[callers]; ok && n != over[name] {
+			// A write again of a function of the value alone is asked of the factory's format, and
+			// of none made with the reader's caller refusals (valueAlone).
+			if n, ok := over[callers]; ok && n > over[name] {
 				faults = append(faults, fmt.Sprintf("%s passes its count by %d, and %s by %d", name, over[name], callers, n))
 			}
 		}
@@ -1502,12 +1505,24 @@ func TestTheFiguresAreCountedFromTheCases(t *testing.T) {
 }
 
 // countedDeparts is where the adapter's figures depart from a count of the case files.
+// valueAlone is the formats a write that is a function is asked under: of a function of the value
+// alone, none made with one of the reader's caller refusals (judgeWrites).
+func valueAlone(fa *FormatAdapter, fn any, under []string) []string {
+	t := reflect.TypeOf(fn)
+	if fa.Factory == nil || (t.NumIn() > 0 && reflect.TypeOf(fa.Factory).Out(0).AssignableTo(t.In(0))) {
+		return under
+	}
+	return slices.DeleteFunc(slices.Clone(under), func(n string) bool {
+		return n == callersName(fa) || n == readAloneName(fa) || n == writeAloneName(fa)
+	})
+}
+
 func countedDeparts(t testing.TB, h *Hub) []string {
 	a := h.adapter
 	found := counted(t, h)
 	var departs []string
 	for _, name := range sortedKeys(union(a.Counts.Asked, found)) {
-		if !isRunAlone(name) && !strings.HasPrefix(name, "by ") && a.Counts.Asked[name] != found[name] {
+		if !isRunAlone(name) && !strings.HasPrefix(name, "by ") && !slices.Contains(a.FieldsAsks, name) && a.Counts.Asked[name] != found[name] {
 			departs = append(departs, fmt.Sprintf("%s: the adapter states %d, and the cases count %d", name, a.Counts.Asked[name], found[name]))
 		}
 	}

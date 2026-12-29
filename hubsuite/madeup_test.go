@@ -71,6 +71,9 @@ type Count struct{ N int64 }
 // Digits is how many digits the count is written in.
 func (c Count) Digits() int { return len(strconv.FormatInt(c.N, 10)) }
 
+// Int is the count as an integer.
+func (c Count) Int() int64 { return c.N }
+
 // ── the refusals ────────────────────────────────────────────────────────────────────────────
 
 type CountSyntaxError struct {
@@ -312,6 +315,10 @@ func (r *madeCountRead) syntax(reason CountReason, index int) error {
 		e.held = ints
 	case madeBug("leak-map-value"):
 		e.held = map[string]string{"k": strings.Clone(shown)}
+	case madeBug("fixed-digits"):
+		madeHidden[e] = " (1234)"
+	case madeBug("leak-octets-three") && r.isBytes && r.to-r.from >= 3:
+		madeHidden[e] = ": " + string(r.octets[r.from:r.from+3])
 	case madeBug("leak-around") && !r.isBytes && r.from >= 1 && r.to-r.from >= 2:
 		madeHidden[e] = ": " + r.str[r.from-1:r.from+2]
 	}
@@ -467,7 +474,14 @@ func (f *CountFormat) read(r *madeCountRead) (Count, error) {
 type CountGrammar struct{ f *CountFormat }
 
 // Grammar is the format's grammar.
-func (f *CountFormat) Grammar() CountGrammar { return CountGrammar{f} }
+func (f *CountFormat) Grammar() CountGrammar {
+	if madeBug("grammar-no-caller") {
+		g := *f
+		g.o.ReadRefusal = nil
+		return CountGrammar{&g}
+	}
+	return CountGrammar{f}
+}
 
 // ParseCount reads a count by the grammar.
 func (g CountGrammar) ParseCount(text string) (Count, error) {
@@ -698,6 +712,15 @@ func (f *CountFormat) writable(n int64) bool {
 func (f *CountFormat) Writable(c Count) bool { return f.writable(c.N) }
 
 // CountOctets is the text of a count as octets, a function of the package.
+// CountText is the text of a count, by the standard format.
+func CountText(n int64) (string, error) {
+	if madeBug("text-by-options") {
+		return "", nil
+	}
+	b, err := StandardCount.AppendInt(nil, n)
+	return string(b), err
+}
+
 func CountOctets(f *CountFormat, n int64) ([]byte, error) {
 	text, err := f.spell(n)
 	if err != nil {
@@ -919,6 +942,12 @@ func ParsePairRange(text string, from, to int) (Pair, error) {
 		e.Index += from
 		if w, ok := e.word.(*WordSyntaxError); ok && !madeBug("pair-inner-unmoved") {
 			w.Index += from
+			if madeBug("pair-inner-name") {
+				w.Reason = CountEmpty
+			}
+		}
+		if madeBug("pair-inner-fewer") {
+			e.word = nil
 		}
 	}
 	return p, err

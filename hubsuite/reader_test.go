@@ -134,6 +134,10 @@ type Read struct {
 	// expression (Grammar.ParseRational): its receiver, made of the case's format, which Func is
 	// called with in the format's place.
 	Receiver func(format any) any
+	// Of a read whose Receiver takes no caller's refusal, why: the read is then asked of the format
+	// made with the reader's caller refusals for the library's own refusal, and a caller's refusal
+	// it hands is a fault.
+	NoCaller string
 }
 
 // A Write is one write of a format, by the name of its method, and its check; or a function of
@@ -212,6 +216,10 @@ type FormatAdapter struct {
 	// what the port's type cannot hold.
 	Value  func(fields any) (any, error)
 	Fields func(v any) (any, error)
+	// Fields in place of Fields, where it reads the value by the library's accessors: each is
+	// called through the Asker (ask.Call(datetime.Date.Year, d)), so that it is asked, counted in
+	// Counts by its name, and needs no SetAside. One of Fields and FieldsAsk is stated.
+	FieldsAsk func(v any, ask *Asker) (any, error)
 	// The port's value of a case's accepted as a read of it must give it, made without a read,
 	// where accepted is not of the shape value takes. Value where nil.
 	AcceptedValue func(accepted any) (any, error)
@@ -264,6 +272,11 @@ type FormatAdapter struct {
 	// declines that is not of the cause is a fault, and so is one of the cause it writes; the
 	// notes list each cause with its count.
 	Declines map[string]Decline
+	// Of each read and write that is under no option, by its name, why: a function of the value
+	// alone (AddrText(netip.Addr)). Where a case sets options, it is held to the answer of the
+	// standard format, made of no option, and not to the case's, and an answer that changes with
+	// the options is a fault.
+	UnderNoOption map[string]string
 }
 
 // A Decline is the cause a write declines a value for: in words, and as a test of the value as a
@@ -309,6 +322,9 @@ type Adapter struct {
 	// or set aside, each with why.
 	Source   string
 	SetAside map[string]string
+	// The accessors the formats' FieldsAsk asks through the Asker, as Type.Method: each is asked,
+	// held by the run's figures, and by no count of the cases.
+	FieldsAsks []string
 	// The library's refusal read: its kind, name, index, count and bound; false of what is no
 	// refusal of the library.
 	Refusal func(err error) (PortRefusal, bool)
