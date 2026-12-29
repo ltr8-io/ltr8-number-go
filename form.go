@@ -17,19 +17,20 @@ const (
 	KindNaN          Kind = "nan"           // ".nan"
 	KindInfinity     Kind = "infinity"      // ".inf" or ".infinity"
 
-	// What ParseHexFloat and ParseHexFloat32 read. No Form that a caller has is one.
+	// What ParseHexFloat reads a hexadecimal float as. No Form that a caller has is one.
 	kindHexFloat Kind = "hex-float"
 )
 
-// A Form is a number as it is written, taken apart. Each part is as in the text, separators and all,
-// and shares its memory. A part that is not written is empty.
+// A Form is a number as it is written, taken apart. Each part is as in the text, separators and
+// all, and shares its memory. A part that is not written is empty.
 //
-// Its values are those that a [Parser] of no option reads from the text: they refuse what it
-// refuses. The zero Form is that of an empty text, and has no value.
+// Its values are those that a format of the grammar's options reads from the text: they refuse
+// what it refuses, but that Float64 reads every special value. The zero Form is that of an empty
+// text, and has no value.
 type Form struct {
 	_         [0]func() // Two of one text may differ: each has the MaxLength of its grammar.
 	text      string
-	maxLength int // As the grammar that read it has it.
+	maxLength int64 // As the grammar that read it has it, and 0 of the zero Form.
 	parts     parts
 }
 
@@ -72,14 +73,14 @@ func (f Form) ExponentSign() string { return f.part(f.parts.exponentSign) }
 // Exponent is the digits of a float's exponent.
 func (f Form) Exponent() string { return f.part(f.parts.exponent) }
 
-// Int64 is the value of an integer, as [Parser.ParseInt64] reads it.
+// Int64 is the value of an integer, as [IntegerFormat.ParseInt64] reads it.
 func (f Form) Int64() (int64, error) { return f.int64(false) }
 
-// BigInt is the value of an integer, as [Parser.ParseBigInt] reads it.
+// BigInt is the value of an integer, as [IntegerFormat.Parse] reads it.
 func (f Form) BigInt() (*big.Int, error) { return f.bigInt(false) }
 
-// Float64 is the nearest float64, as [Parser.ParseFloat64] reads it: an infinity where the number
-// is past the greatest.
+// Float64 is the nearest float64, as [FloatFormat.Parse] reads it under AllowSpecialValues: an
+// infinity where the number is past the greatest.
 func (f Form) Float64() (float64, error) {
 	if f.parts.kind == "" {
 		return 0, &SyntaxError{ReasonEnd, 0}
@@ -87,7 +88,7 @@ func (f Form) Float64() (float64, error) {
 	return f.round(64), nil
 }
 
-// Decimal is the exact value, as [Parser.ParseDecimal] reads it.
+// Decimal is the exact value, as [DecimalFormat.Parse] reads it.
 func (f Form) Decimal() (Decimal, error) {
 	if err := f.finite(); err != nil {
 		return Decimal{}, err
@@ -113,8 +114,12 @@ func (f Form) finite() error {
 // Whether an integer has no more digits than the grammar allows, written out. Those of a based
 // integer are not counted: its text alone is held to the limit.
 func (f Form) admits(d Decimal) error {
-	if limit := orDefault(f.maxLength); f.parts.kind == KindFloat && d.length() > int64(limit) {
-		return &ConstraintError{ConstraintMaxLength, limit, true}
+	limit := f.maxLength
+	if limit == 0 {
+		limit = DefaultMaxLength
+	}
+	if f.parts.kind == KindFloat && d.length() > limit {
+		return &ConstraintError{Constraint: ConstraintMaxLength, Count: -1, Bound: limit, Digits: true}
 	}
 	return nil
 }
@@ -130,18 +135,17 @@ func (f Form) int64(integralDecimals bool) (int64, error) {
 		if notInteger != nil {
 			return 0, notInteger
 		}
-		// The 19 digits of the greatest int64, and a sign. No zero is written out before it is known
-		// that the value has no more.
+		// The 19 digits of the greatest int64, and a sign. No zero is written out before it is
+		// known that the value has no more.
 		if d.length() > 19 {
-			return 0, rangeError(f.Sign() == "-")
+			return 0, rangeError(f.Sign() == "-", 0)
 		}
 		value, err = strconv.ParseInt(string(d.appendInteger(make([]byte, 0, 20))), 10, 64)
 	} else {
-		// A base of 0 reads the prefixes and the separators that the grammar has judged.
-		value, err = strconv.ParseInt(f.text, 0, 64)
+		value, err = strconv.ParseInt(f.integerText(), f.base(), 64)
 	}
 	if err != nil {
-		return 0, rangeError(f.Sign() == "-")
+		return 0, rangeError(f.Sign() == "-", 0)
 	}
 	return value, nil
 }
@@ -164,14 +168,31 @@ func (f Form) bigInt(integralDecimals bool) (*big.Int, error) {
 	return value, nil
 }
 
-// The value of an integer or a based integer. A base of 0 reads the prefixes and the separators that
-// the grammar has judged.
+// The value of an integer or a based integer. A base of 0 reads the prefixes and the separators
+// that the grammar has judged.
 //
 // math/big keeps a text on the heap. The copy is here, so that no other read does: a caller's
 // string(bytes) of a short number then allocates nothing.
 func (f Form) writtenInteger() *big.Int {
-	value, _ := new(big.Int).SetString(strings.Clone(f.text), 0)
+	value, _ := new(big.Int).SetString(strings.Clone(f.integerText()), f.base())
 	return value
+}
+
+// The text of an integer as math/big and strconv read it: a based one whole, which a base of 0
+// reads by its prefix, and a decimal one without its separators, since its zeros before its digits
+// are no prefix of octal's.
+func (f Form) integerText() string {
+	if f.parts.kind == KindBasedInteger {
+		return f.text
+	}
+	return withoutSeparators(f.text)
+}
+
+func (f Form) base() int {
+	if f.parts.kind == KindBasedInteger {
+		return 0
+	}
+	return 10
 }
 
 // The value of a float that is an integer, with no digit after its point.
@@ -223,7 +244,8 @@ func (f Form) round(bits int) float64 {
 	return value
 }
 
-// The exact value of an integer, a based integer or a float. Its digits may share the text's memory.
+// The exact value of an integer, a based integer or a float. Its digits may share the text's
+// memory.
 func (f Form) exact() Decimal {
 	d := Decimal{negative: f.Sign() == "-"}
 	switch digits := withoutSeparators(f.Digits()); f.parts.kind {

@@ -22,7 +22,7 @@ func FuzzRead(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, text string, switches uint8) {
 		grammar := grammarOf(int(switches), number.MaxLengthLimit)
-		parser := must(number.NewParser(grammar, number.ParserOptions{AllowIntegralDecimals: true}))
+		parser := must(newParser(grammar, parserOptions{AllowIntegralDecimals: true}))
 
 		form, err := grammar.Parse(text)
 		end, scanErr := grammar.Scan(text)
@@ -49,10 +49,12 @@ func FuzzRead(f *testing.F) {
 		single, singleErr := parser.ParseFloat32(text)
 		hex, hexErr := parser.ParseHexFloat(text)
 		hexSingle, hexSingleErr := parser.ParseHexFloat32(text)
-		if fmt.Sprint(hexSingleErr) != fmt.Sprint(hexErr) || fmt.Sprint(singleErr) != fmt.Sprint(floatErr) {
+		// A float32 refuses an overflow that a float64 may not: a hexadecimal float always, and a
+		// number where the switches leave out the special values.
+		if !narrower(hexErr, hexSingleErr) || !narrower(floatErr, singleErr) {
 			t.Fatalf("a text that one float has and another has not: %v, %v, %v, %v", floatErr, singleErr, hexErr, hexSingleErr)
 		}
-		checkHexFloat(t, text, hex, hexSingle, hexErr)
+		checkHexFloat(t, text, hex, hexSingle, hexErr, hexSingleErr)
 		for name, wrong := range map[string]bool{
 			"Scan": scanErr != nil && end != 0, "Parse": err != nil && form.String()+string(form.Kind()) != "",
 			"int64": intErr != nil && i != 0, "big.Int": bigErr != nil && b != nil,
@@ -100,18 +102,30 @@ func FuzzRead(f *testing.F) {
 		if bigErr == nil && (!exact.IsInt() || exact.Num().Cmp(b) != 0) {
 			t.Fatalf("the decimal is %v, and big.Int %v", d, b)
 		}
+		// A float that rounds to an infinity is refused for RefuseOverflow where the switches leave
+		// out the special values, and read as the infinity where they hold them.
+		special := switches&16 != 0
 		nearest, _ := exact.Float64()
-		if floatErr != nil || v != nearest {
+		if math.IsInf(nearest, 0) && !special {
+			if !overflows(floatErr) {
+				t.Fatalf("the float64 is %v, %v, and the nearest %v", v, floatErr, nearest)
+			}
+		} else if floatErr != nil || v != nearest {
 			t.Fatalf("the float64 is %v, %v, and the nearest %v", v, floatErr, nearest)
 		}
-		if nearest, _ := exact.Float32(); single != nearest {
-			t.Fatalf("the float32 is %v, and the nearest %v", single, nearest)
+		if nearest, _ := exact.Float32(); math.IsInf(float64(nearest), 0) && !special {
+			if !overflows(singleErr) {
+				t.Fatalf("the float32 is %v, %v, and the nearest %v", single, singleErr, nearest)
+			}
+		} else if singleErr != nil || single != nearest {
+			t.Fatalf("the float32 is %v, %v, and the nearest %v", single, singleErr, nearest)
 		}
 		raw, err := json.Marshal(d)
 		if err != nil || string(raw) != d.String() {
 			t.Fatalf("the decimal's JSON is %s, %v", raw, err)
 		}
-		// What is written may be longer than any text that is read: an integer of a base in decimal.
+		// What is written may be longer than any text that is read: an integer of a base in
+		// decimal.
 		if len(raw) <= number.MaxLengthLimit {
 			var again number.Decimal
 			if err := json.Unmarshal(raw, &again); err != nil || again.String() != d.String() {
@@ -121,32 +135,57 @@ func FuzzRead(f *testing.F) {
 	})
 }
 
-// A hexadecimal float is held to math/big, and its judgement by a bound and a step to exact
-// fractions. The bounds are near the text's own value, so that a comparison is often a near one.
-func checkHexFloat(t *testing.T, text string, double float64, single float32, err error) {
+// Whether a float32's refusal narrow agrees with a float64's wide: the same, or an overflow of the
+// float32 alone.
+func narrower(wide, narrow error) bool {
+	return fmt.Sprint(wide) == fmt.Sprint(narrow) || wide == nil && overflows(narrow)
+}
+
+func overflows(err error) bool {
+	refusal, ok := errors.AsType[*number.ConstraintError](err)
+	return ok && *refusal == number.ConstraintError{Constraint: number.ConstraintRefuseOverflow, Count: -1, Bound: -1}
+}
+
+// A hexadecimal float is held to math/big, and its judgement by a bound to the floats of the text
+// and of the bound, and by a step to exact fractions (ltr8-io/ltr8-number#93). The bounds are near
+// the text's own value, so that a comparison is often a near one. A hexadecimal float reads no
+// infinity, so the float32 of a text whose float64 is finite may be refused for RefuseOverflow.
+func checkHexFloat(t *testing.T, text string, double float64, single float32, err, singleErr error) {
 	t.Helper()
 	_, exponent, _ := strings.Cut(strings.ReplaceAll(strings.ToLower(text), "_", ""), "p")
 	if power, powerErr := strconv.Atoi(exponent); err != nil || powerErr != nil || power < -3000 || power > 3000 {
 		return // math/big would write out the power of two.
 	}
 	exact := ratOf(t, text)
-	if nearest, _ := exact.Float64(); double != nearest {
+	nearest, _ := exact.Float64()
+	if double != nearest {
 		t.Fatalf("the float64 is %v, and the nearest %v", double, nearest)
 	}
-	if nearest, _ := exact.Float32(); single != nearest {
+	if nearest, _ := exact.Float32(); math.IsInf(float64(nearest), 0) {
+		if !overflows(singleErr) {
+			t.Fatalf("the float32 is %v, %v, and the nearest %v", single, singleErr, nearest)
+		}
+	} else if single != nearest {
 		t.Fatalf("the float32 is %v, and the nearest %v", single, nearest)
 	}
 	near := number.NewDecimal(int64(len(text)), 0)
 	if digits := new(big.Float).SetRat(exact).Text('e', 3); exact.Sign() != 0 {
 		near = must(decimalOf(strings.Replace(digits, "e+", "e", 1)))
 	}
-	order := exact.Cmp(ratOf(t, near.String()))
+	bound, _ := ratOf(t, near.String()).Float64()
+	order := 0
+	switch {
+	case nearest < bound:
+		order = -1
+	case nearest > bound:
+		order = 1
+	}
 	for constraint, broken := range map[number.Constraint]bool{
 		number.ConstraintMin: order < 0, number.ConstraintExclusiveMin: order <= 0,
 		number.ConstraintMax: order > 0, number.ConstraintExclusiveMax: order >= 0,
 		number.ConstraintMultipleOf: !new(big.Rat).Quo(exact, big.NewRat(3, 2000)).IsInt(),
 	} {
-		var options number.ParserOptions
+		var options parserOptions
 		switch constraint {
 		case number.ConstraintMin:
 			options.Min = &near
@@ -159,7 +198,13 @@ func checkHexFloat(t *testing.T, text string, double float64, single float32, er
 		case number.ConstraintMultipleOf:
 			options.MultipleOf = new(number.NewDecimal(15, -4))
 		}
-		parser := must(number.NewParser(grammarOf(allSwitches, number.MaxLengthLimit), options))
+		parser := must(newParser(grammarOf(allSwitches, number.MaxLengthLimit), options))
+		if constraint != number.ConstraintMultipleOf && math.IsInf(bound, 0) {
+			if parser.floatErr[0] == nil {
+				t.Fatalf("a %s of %v, an infinity rounded, makes a format", constraint, near)
+			}
+			continue
+		}
 		if _, err := parser.ParseHexFloat(text); (err != nil) != broken {
 			t.Fatalf("%s of %v, or a step of 15e-4: %v, want it broken: %t", constraint, near, err, broken)
 		}
