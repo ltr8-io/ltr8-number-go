@@ -565,7 +565,9 @@ Measured on an Apple M3 Max with Go 1.27.5, by `go test -run '^$' -bench .` and
 |---|---|
 | `Valid`, `TryParse` and their forms, of a text refused | none |
 | `Parse` of a text refused | the error, once |
-| `Valid`, and `ParseInt64`, `ParseUint64` and a float's `Parse`, of a text read, under bounds, a step and a size | none, of a value of 64 bits or fewer |
+| `Valid`, and `ParseInt64`, `ParseUint64` and a float's `Parse`, of a text read, under bounds, a step and a size | none, of a value of 64 bits or fewer, but `ParseHexFloat` and its forms under a step |
+| `ParseHexFloat` and its forms, of a text read, under bounds and a size | none |
+| `ParseHexFloat` and its forms, under a step | what `math/big` makes to judge the step, whatever the value: 4 to 17, by the value, the step and the Go version; `0x1.8p3` under a step of 0.5 makes 12, and 11 on Go 1.26 |
 | `Valid` of an integer past 64 bits, or of a decimal of any digits, under no size, bound or step | none |
 | `Parse` of a decimal | its digits, once |
 | `Parse` of an integer, and of a rational | what `math/big` makes of the `*big.Int` or the `*big.Rat` it answers |

@@ -104,6 +104,33 @@ func TestWhatAllocates(t *testing.T) {
 			t.Errorf("%s: %v allocations, want %v", c.name, got, c.want)
 		}
 	}
+
+	// A hexadecimal float under bounds and a size makes nothing, and under a step what math/big makes
+	// to judge it, 4 to 17, whatever its value.
+	hexBounded := must(number.NewFloatFormat(number.FloatOptions{Min: decimal(-1000), Max: decimal(1000),
+		Size: &number.IntegerSize{Bits: 16, Signed: true}}))
+	hexStepped := must(number.NewFloatFormat(number.FloatOptions{Max: &e30, MultipleOf: &half}))
+	hexCents := must(number.NewFloatFormat(number.FloatOptions{MultipleOf: new(number.NewDecimal(1, -2))}))
+	for _, text := range []string{"0x1.8p3", "0x1p-1", "0x1p0", "0x1.1p0", "0x1p60", "0x1.fffffffffffffp52", "0x1p-1074"} {
+		reads := map[string]func(f *number.FloatFormat) func(){
+			"ValidHexFloat":      func(f *number.FloatFormat) func() { return func() { number.ValidHexFloat(f, text) } },
+			"ParseHexFloat":      func(f *number.FloatFormat) func() { return func() { number.ParseHexFloat(f, text) } },
+			"TryParseHexFloat32": func(f *number.FloatFormat) func() { return func() { number.TryParseHexFloat32(f, text) } },
+		}
+		for name, read := range reads {
+			if got := testing.AllocsPerRun(100, read(hexBounded)); got != 0 && !strings.HasPrefix(name, "Parse") {
+				t.Errorf("%s of %s under bounds and a size: %v allocations, want 0", name, text, got)
+			}
+			for _, f := range []*number.FloatFormat{hexStepped, hexCents} {
+				if got := testing.AllocsPerRun(100, read(f)); got < 4 || got > 17 {
+					t.Errorf("%s of %s under a step: %v allocations, want 4 to 17", name, text, got)
+				}
+			}
+		}
+	}
+	if got := testing.AllocsPerRun(100, func() { number.ValidHexFloat(hexStepped, "0x1.8p3") }); got != 12 && got != 11 {
+		t.Errorf("ValidHexFloat of 0x1.8p3 under a step of 0.5: %v allocations, want 12, or 11 on Go 1.26", got)
+	}
 }
 
 // What math/big makes to write a term of 101 bits as text: fewer words where a word has 32 bits.
