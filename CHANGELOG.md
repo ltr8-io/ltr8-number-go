@@ -117,6 +117,11 @@ Answers that move, each by a rule of the hub:
   ties to even, and was rounded twice, through a `float64`: `0x8000008000000001` under
   `AllowRadixPrefixes` is 2^63 + 2^40, and was 2^63. Every other platform rounded it once.
 
+`RationalForm.Rat` reads each term as decimal digits, whatever zeros it opens with under
+`AllowLeadingZeros`: `1/010` is 1/10, `08/09` is 8/9. No released answer moves: the grammar of
+1.0.0 read no term that opens with a zero but `0` itself, so no text it read held a prefix of a
+base for `math/big` to take.
+
 ## 1.0.0 - 2026-12-17
 
 The first release (ltr8-io/ltr8-number#24). It reads a number's text in full, against a grammar the
