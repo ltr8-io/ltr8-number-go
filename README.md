@@ -554,7 +554,7 @@ Measured on an Apple M3 Max with Go 1.27.5, by `go test -run '^$' -bench .` and
 | `Valid` and a read of an integer past 64 bits under a size, a bound or a step, 23 digits to 30 | what `math/big` makes to judge it: 5 |
 | `Valid` and a read of a decimal or a float of more than 19 digits under a step, or a write of one | what `math/big` makes to judge it: 11 of 23 digits, and 10 on Go 1.26 |
 | `Writable` and its like, of a decimal, a float, a complex number and a `DecimalWriter`, and `Append` into a buffer that holds what it writes | none, of a step of 19 digits or fewer and a value of as many |
-| `WritableTerms` and a rational's `Append`, of a term past 64 bits | the text of each term, which counts it: 4 |
+| `WritableTerms` and a rational's `Append`, of a term past 64 bits | the text of each term, which counts it: 4, and 2 on 386 |
 | a refused write | the error alone |
 | a refusal through a caller's refusal | none, but the string it is handed of a read of octets, or of a write's text |
 

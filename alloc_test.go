@@ -3,6 +3,7 @@ package number_test
 import (
 	"math"
 	"math/big"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -95,7 +96,7 @@ func TestWhatAllocates(t *testing.T) {
 		{"Valid of an integer of 23 digits under a size", 5, func() { sizedBig.Valid(digits23) }},
 		{"Valid of a decimal of 23 digits under a step", 10.5, func() { steppedDecimal.Valid(digits23) }},
 		{"Valid of a float of 23 digits under a step", 10.5, func() { steppedFloat.Valid(digits23) }},
-		{"WritableTerms past 64 bits", 4, func() { number.StandardRational.WritableTerms(big100, big100) }},
+		{"WritableTerms past 64 bits", termAllocations, func() { number.StandardRational.WritableTerms(big100, big100) }},
 	} {
 		// A figure with a half is either whole figure beside it: Go 1.26 makes one fewer.
 		got := testing.AllocsPerRun(100, c.f)
@@ -104,6 +105,9 @@ func TestWhatAllocates(t *testing.T) {
 		}
 	}
 }
+
+// What math/big makes to write a term of 101 bits as text: fewer words where a word has 32 bits.
+var termAllocations = map[int]float64{64: 4, 32: 2}[strconv.IntSize]
 
 // A caller's refusal that answers one error, and makes nothing.
 type quietRead struct{}
