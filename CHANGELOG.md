@@ -10,6 +10,9 @@ ltr8-io/ltr8-io-standards#99, as the hub's `docs/surface.md` describes them. Aga
 removes released names and moves released answers where the hub's rules move them; each is listed
 here.
 
+The suite's pin moves to ltr8-io/ltr8-number at `2d0f2c2`, written to version 3 of the case
+format, and the suite is asked by the family's shared reader in `hubsuite/`.
+
 What a caller of 1.0.0 loses:
 
 - `Parser`, `NewParser` and `ParserOptions`, with the reads `ParseInt64`, `ParseBigInt`,

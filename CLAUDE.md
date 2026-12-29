@@ -63,10 +63,12 @@ GOARCH=386 go test ./...           # where an int has 32 bits; it runs on x86 al
 CI runs the job on Go 1.26.0, the oldest `go.mod` admits, and on the newest 1.27.
 `GOTOOLCHAIN=go1.26.0 go test ./...` runs another Go than the one installed.
 
-The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
-any other. **A suite that is not fetched fails the tests**, and is never skipped. `LTR8_HUB_NUMBER`
-names another checkout of the hub, so that this port is tested on a change to the suite before the
-pin moves. `go test -bench .` times a read of each kind.
+The suite is pinned by its commit in `scripts/fetch-references.sh`, which writes it to the
+checkout's `PIN`, and moving it is a change like any other. **A suite that is not fetched fails the
+tests**, and is never skipped. The reader's plants run the hub's own tool on `python3`, or on the
+Python that `LTR8_HUB_TOOLS_PYTHON` names, of 3.13 or later; a tool that fails fails the test.
+`LTR8_HUB_NUMBER` names another checkout of the hub, so that this port is tested on a change to the
+suite before the pin moves. `go test -bench .` times a read of each kind.
 
 A text that the fuzzing finds at fault is written to `testdata/fuzz/`, and is committed with the
 fix: every test run reads it from then on.
@@ -127,18 +129,27 @@ this port is ready itself.
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes** (`TestHub`), but the seven of a lone surrogate,
-  the fourteen of `exponent_past_int32`, and the eight of a grammar's digit bound or length of 0.
-  Every case of `hex-float` and `hex-float32` is asked of `ParseHexFloat` and its forms under the
-  case's format, and the count asked is asserted. The port declares that it lacks
-  `lone_surrogates`: its text is bytes, and a lone surrogate has none. The three that look like one
-  are no UTF-8, and are refused as any such are (`TestBytesThatAreNoUTF8`). The counts are asserted,
-  so a change of the pin changes them. `suite_test.go` reads a hub's suite and knows nothing of
-  numbers, so that another port copies it. It reads version 2 of the case format, at the hub's last
-  commit of it.
+- **Every case of the hub's suite runs and passes** (`TestTheSuitePasses`), but the seven of a lone
+  surrogate and the fourteen of `exponent_past_int32`, which are skipped by declaration, and the
+  eight of a grammar's digit bound or length of 0, which are allowed differences and judged both
+  ways (`TestAnAllowedDifferenceIsJudgedBothWays`). Every case of `hex-float` and `hex-float32` is
+  asked of `ParseHexFloat` and its forms, and every case of `hex-float32` of `ParseHexFloat32`. The
+  port declares that it lacks `lone_surrogates`: its text is bytes, and a lone surrogate has none.
+  The three that look like one are no UTF-8, and are refused as any such are
+  (`TestBytesThatAreNoUTF8`). The suite is asked by the reader of case format version 3 in
+  `hubsuite/`, of package `hubsuite_test`, of tests alone. Its `adapter_test.go` is the one file of
+  it that names this library: it states the library as the reader asks it, and the figures of the
+  run at the pin, each entry point's questions exactly. Every other file of `hubsuite/` is the same
+  in every Go port of the family, and names no library (`TestTheSharedFilesNameNoLibrary`). The
+  figures are those a count of the case files makes (`TestTheFiguresAreCountedFromTheCases`), and a
+  run is held to them exactly (`TestTheFiguresOfTheAdapterAreHeld`), so a change of the pin changes
+  them. The suite is at its pin, and a checkout at another commit or of none is a fault, never a
+  skip (`TestACheckoutAtAnotherCommitOrNoneIsAFault`). The shared `TestMain` refuses a `-run` or a
+  `-skip` that leaves out `TestTheSuitePasses`, so that one test is run beside it, as
+  `go test -run 'TestTheSuitePasses|TestName' ./hubsuite/`.
 - **A `MaxLength` or a digit bound of 0 of `GrammarOptions` is one not set**, where the hub's suite
   refuses it, in the hub's `docs/differences.md`. A format's options are pointers, and refuse a 0
-  as every port does (`TestHub`).
+  as every port does (`TestTheSuitePasses`).
 - **The scanner is the hub's ABNF, a method a rule, and takes a byte only where some text has it
   there.** Where it stops is then a refusal's index. `TestShortTexts` and
   `TestRandomTextsAgainstTheABNF` read the ABNF a second way, as regular expressions, and ask both.
@@ -173,7 +184,7 @@ Each is easy to break silently; the test that holds it is named.
 - **No text panics**, and every read of a text agrees with the others (`FuzzRead`). No value a
   write is handed panics, a nil and a zero value among them (`TestWhatAWriteIsHandedIsNotTrusted`).
 - **A step judges the exact value of the text, and a float's bounds the float**, rounded once to
-  the width when the format is made (`TestHub`, `TestBoundsAgainstMathBig`,
+  the width when the format is made (`TestTheSuitePasses`, `TestBoundsAgainstMathBig`,
   `TestHexFloatsUnderABoundAgainstMathBig`).
 - **A read rounds once**, to a `float64` or a `float32`. `strconv` rounds a decimal and a
   hexadecimal float, and `math/big` an integer of a base past 64 bits; one within them is cut to
@@ -183,7 +194,7 @@ Each is easy to break silently; the test that holds it is named.
   `math.NaN` is not. An overflow is judged before `strconv` is asked, since its error is made on the
   heap (`TestAnOverflowIsJudgedAsStrconvJudgesIt`).
 - **A float format reads an infinity only where it reads `.inf`**, and otherwise refuses one as
-  `RefuseOverflow`, and `ParseHexFloat` refuses one under every option (`TestHub`,
+  `RefuseOverflow`, and `ParseHexFloat` refuses one under every option (`TestTheSuitePasses`,
   `TestFloatsAgainstTheStandardLibrary`, `TestAHexadecimalFloatIsReadByARead`). Every float
   format writes a number, whatever its switches, so that its read reads it back. A form has no
   options, so its `Float64` never does, and no case of the hub asks that
@@ -191,12 +202,12 @@ Each is easy to break silently; the test that holds it is named.
 - **A `Decimal` never changes, and no `*big.Int` is shared** with a caller, in or out
   (`TestNothingIsShared`, `TestNothingOfTheCallersIsKept`).
 - **What a format writes it reads back, and it refuses what its read would refuse of that text**
-  (`TestHub`). A refused write answers `dst` as given, and writes nothing past its length
+  (`TestTheSuitePasses`). A refused write answers `dst` as given, and writes nothing past its length
   (`TestARefusedWriteLeavesDstAsItIs`). A check answers as its write does
   (`TestTheChecksAnswerAsTheReadsAndWrites`). Terms whose denominator is not above zero are refused
   as the read of their text refuses them (`TestWhatAWriteIsHandedIsNotTrusted`).
 - **A size of a decimal and of a float is judged where the format is made, and read as with none**,
-  a float's bounds as they round (`TestADecimalAndAFloatTakeASize`, `TestHub`).
+  a float's bounds as they round (`TestADecimalAndAFloatTakeASize`, `TestTheSuitePasses`).
 - **A `DecimalWriter` refuses a text past 2^29 - 24 code points before building it**, by a plain
   error of no refusal type of the library, since no option moves the figure
   (`TestADecimalWriterRefusesATextPastItsLimit`).
