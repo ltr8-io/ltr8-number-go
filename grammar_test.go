@@ -636,3 +636,37 @@ func TestAParserErrorIsOneOfThree(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// A figure of 0 of GrammarOptions is one not set, where the hub's suite refuses it (the hub's
+// docs/differences.md): a MaxLength of 0 is the default 128 code points of a read, a scan answers
+// as with none set, and a digit bound of 0 bounds nothing.
+func TestAGrammarFigureOfZeroIsOneNotSet(t *testing.T) {
+	g, err := number.NewGrammar(number.GrammarOptions{MaxLength: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	within, past := strings.Repeat("1", 128), strings.Repeat("1", 129)
+	if _, err := g.Parse(within); err != nil {
+		t.Errorf("128 code points under a MaxLength of 0: %v", err)
+	}
+	var c *number.ConstraintError
+	if _, err := g.Parse(past); !errors.As(err, &c) || c.Constraint != number.ConstraintMaxLength || c.Bound != 128 {
+		t.Errorf("129 code points under a MaxLength of 0: %v, want MaxLength of the bound 128", err)
+	}
+	unset := must(number.NewGrammar(number.GrammarOptions{}))
+	for _, text := range []string{within, past} {
+		end, err := g.Scan(text)
+		wantEnd, wantErr := unset.Scan(text)
+		if end != wantEnd || fmt.Sprint(err) != fmt.Sprint(wantErr) {
+			t.Errorf("a scan of %d code points under a MaxLength of 0: %d, %v, want %d, %v as unset",
+				len(text), end, err, wantEnd, wantErr)
+		}
+	}
+	bounds := must(number.NewGrammar(number.GrammarOptions{MaxIntegerDigits: 0, MaxDecimalIntegerDigits: 0,
+		MaxFractionDigits: 0}))
+	for _, text := range []string{"1234567890123456789", "12345678901.23456789", "1.2345678901234567e10"} {
+		if _, err := bounds.Parse(text); err != nil {
+			t.Errorf("%q under digit bounds of 0: %v", text, err)
+		}
+	}
+}

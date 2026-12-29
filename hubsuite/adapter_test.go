@@ -876,10 +876,7 @@ func numWritesOf(kind string) []Write {
 	case "binary32":
 		return []Write{{"AppendFloat32", numHeld, "WritableFloat32", nil}, {"Append", func(_, v any) ([]any, bool) {
 			f, ok := v.(float32)
-			if !ok || f != f {
-				return nil, false
-			}
-			return []any{float64(f)}, true
+			return []any{float64(f)}, ok
 		}, "Writable", nil}}
 	case "binary64-text":
 		return []Write{{Name: "FormatFloat64", Args: numHeld, Func: number.FormatFloat64}}
@@ -1685,8 +1682,6 @@ func numFormatAdapter(kind string) *FormatAdapter {
 		fa.More, fa.MoreRequired = numValueMore(kind), numValueAsked(kind)
 	case "binary32":
 		fa.ValueRead = "ParseFloat32"
-		fa.Declines = map[string]Decline{"Append": {Why: "a NaN, whose payload the conversion to a float64 changes",
-			Of: func(_, held any) bool { f, ok := held.(float32); return ok && f != f }}}
 	case "binary64-text":
 		fa.UnderNoOption = map[string]string{"FormatFloat64": "a function of the value alone, which writes every float64, the special values among them, of no format's options"}
 	case "hex-float", "hex-float32":
@@ -1714,7 +1709,8 @@ func numDifferences() map[string]Difference {
 	out := map[string]Difference{}
 	for _, id := range numZeroFigures {
 		out[id] = Difference{Why: "a GrammarOptions figure of 0 is one not set, as the hub's Allowed differences allow a port " +
-			"whose entry in docs/differences.md says so: the grammar is made, and no more", Gives: map[string]any{}}
+			"whose entry in docs/differences.md says so: the grammar is made, and no more; that it reads as with the " +
+			"figure unset is held by TestAGrammarFigureOfZeroIsOneNotSet", Gives: map[string]any{}}
 	}
 	return out
 }
@@ -1877,9 +1873,9 @@ var numberCounts = Counts{
 		"ComplexForm.Real":                                           492,
 		"ComplexForm.ImaginarySign":                                  492,
 		"ComplexForm.Imaginary":                                      492,
-		"Append(into a full slice)":                                  9110,
+		"Append(into a full slice)":                                  9164,
 		"Append(into a full slice) again":                            2211,
-		"Append(into room)":                                          9110,
+		"Append(into room)":                                          9164,
 		"Append(into room) again":                                    2211,
 		"AppendFloat32(into a full slice)":                           1875,
 		"AppendFloat32(into a full slice) again":                     429,
@@ -2084,7 +2080,7 @@ var numberCounts = Counts{
 		"ValidHexFloatRange(among what it reads)":                    8360,
 		"ValidRange(among no UTF-8)":                                 26439,
 		"ValidRange(among what it reads)":                            26439,
-		"Writable":                                                   9110,
+		"Writable":                                                   9164,
 		"Writable again":                                             2211,
 		"WritableFloat32":                                            1875,
 		"WritableFloat32 again":                                      429,
@@ -2104,9 +2100,9 @@ var numberCounts = Counts{
 		"by NewDecimalFormat with the reader's refusals":             65739,
 		"by NewDecimalFormat with the reader's write refusal alone":  59355,
 		"by NewDecimalWriter":                                        2580,
-		"by NewFloatFormat":                                          249432,
-		"by NewFloatFormat with the reader's read refusal alone":     14838,
-		"by NewFloatFormat with the reader's refusals":               249432,
+		"by NewFloatFormat":                                          249486,
+		"by NewFloatFormat with the reader's read refusal alone":     14892,
+		"by NewFloatFormat with the reader's refusals":               249486,
 		"by NewFloatFormat with the reader's write refusal alone":    234594,
 		"by NewGrammar":                                              30768,
 		"by NewIntegerFormat":                                        103302,
