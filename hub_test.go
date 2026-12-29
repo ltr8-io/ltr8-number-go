@@ -1003,14 +1003,15 @@ func formMembers(f number.Form) map[string]string {
 		if f.Sign() == "-" {
 			unscaled.Neg(unscaled)
 		}
-		exponent, _ := strconv.Atoi(f.ExponentSign() + plain.Replace(f.Exponent()))
-		scale := len(plain.Replace(f.Fraction())) - exponent
-		parts["unscaled"], parts["scale"] = unscaled.String(), strconv.Itoa(scale)
+		// An exponent of the suite may be past an int of 32 bits.
+		exponent, _ := strconv.ParseInt(f.ExponentSign()+plain.Replace(f.Exponent()), 10, 64)
+		scale := int64(len(plain.Replace(f.Fraction()))) - exponent
+		parts["unscaled"], parts["scale"] = unscaled.String(), strconv.FormatInt(scale, 10)
 		if d, err := f.Decimal(); err == nil {
 			if unscaled.Sign() == 0 {
 				scale = max(scale, 0)
 			}
-			if d.Unscaled().Cmp(unscaled) != 0 || int(d.Exponent()) != -scale {
+			if d.Unscaled().Cmp(unscaled) != 0 || int64(d.Exponent()) != -scale {
 				parts["decimal"] = d.String()
 			}
 		}

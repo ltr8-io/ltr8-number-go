@@ -76,3 +76,18 @@ func TestAnOverflowIsJudgedAsStrconvJudgesIt(t *testing.T) {
 	}
 	t.Logf("%d texts judged", checked)
 }
+
+// An integer is rounded to a float32 once, as math/big rounds it, on every platform.
+func TestAnIntegerIsRoundedToAFloat32Once(t *testing.T) {
+	r := rand.New(rand.NewPCG(13, 17))
+	for i := range 200000 {
+		m := r.Uint64() >> r.IntN(40)
+		if i < 64 {
+			m = 1<<63 | 1<<(i%40) | 1
+		}
+		want, _ := new(big.Float).SetUint64(m).Float32()
+		if got := float32Of(m); got != want {
+			t.Fatalf("%#x: %v, want %v", m, got, want)
+		}
+	}
+}

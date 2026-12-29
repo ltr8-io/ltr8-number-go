@@ -175,9 +175,10 @@ Each is easy to break silently; the test that holds it is named.
   the width when the format is made (`TestHub`, `TestBoundsAgainstMathBig`,
   `TestHexFloatsUnderABoundAgainstMathBig`).
 - **A read rounds once**, to a `float64` or a `float32`. `strconv` rounds a decimal and a
-  hexadecimal float, and `math/big` an integer of a base past 64 bits
+  hexadecimal float, and `math/big` an integer of a base past 64 bits; one within them is cut to
+  53 bits and a sticky bit before it is made a `float32`, since 386 rounds that conversion twice
   (`TestFloatsAgainstTheStandardLibrary`, `TestHexFloatsAgainstMathBig`,
-  `TestBasedIntegersAreRoundedOnce`). The NaN is the hub's, which
+  `TestBasedIntegersAreRoundedOnce`, `TestAnIntegerIsRoundedToAFloat32Once`). The NaN is the hub's, which
   `math.NaN` is not. An overflow is judged before `strconv` is asked, since its error is made on the
   heap (`TestAnOverflowIsJudgedAsStrconvJudgesIt`).
 - **A float format reads an infinity only where it reads `.inf`**, and otherwise refuses one as

@@ -426,9 +426,9 @@ func nearest[T text](text T, from, to int, p parts, bitSize int) float64 {
 		setRun(&v, text, p.digits, radix, false)
 		switch {
 		case v.big == nil && bitSize == 32:
-			// A conversion of an integer rounds it to the nearest, ties to even, once.
-			value = float64(float32(v.mag))
+			value = float64(float32Of(v.mag))
 		case v.big == nil:
+			// A conversion of an integer rounds it to the nearest, ties to even, once.
 			value = float64(v.mag)
 		case bitSize == 32:
 			single, _ := new(big.Float).SetInt(v.big).Float32()
@@ -541,4 +541,21 @@ func parseLongFloat[T text](text T, from, to int, bitSize int) float64 {
 	}
 	value, _ := strconv.ParseFloat(spanDigits(text, span{from, to}), bitSize)
 	return value
+}
+
+// The float32 nearest an integer, ties to even. A conversion of a uint64 to a float32 rounds
+// twice on some platforms, through a float64, 386 among them: so one of more than 53 bits is first
+// cut to 53, with a bit set where any cut bit was, which leaves the float64 exact and the float32's
+// rounding as it was.
+func float32Of(m uint64) float32 {
+	n := bits.Len64(m)
+	if n <= 53 {
+		return float32(float64(m))
+	}
+	shift := n - 53
+	cut := m >> shift
+	if m&(1<<shift-1) != 0 {
+		cut |= 1
+	}
+	return float32(math.Ldexp(float64(cut), shift))
 }
