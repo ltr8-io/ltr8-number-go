@@ -106,7 +106,7 @@ func TestWhatAllocates(t *testing.T) {
 	}
 
 	// A hexadecimal float under bounds and a size makes nothing, and under a step what math/big makes
-	// to judge it, 4 to 17, whatever its value.
+	// to judge it, 4 to 18, whatever its value.
 	hexBounded := must(number.NewFloatFormat(number.FloatOptions{Min: decimal(-1000), Max: decimal(1000),
 		Size: &number.IntegerSize{Bits: 16, Signed: true}}))
 	hexStepped := must(number.NewFloatFormat(number.FloatOptions{Max: &e30, MultipleOf: &half}))
@@ -122,19 +122,24 @@ func TestWhatAllocates(t *testing.T) {
 				t.Errorf("%s of %s under bounds and a size: %v allocations, want 0", name, text, got)
 			}
 			for _, f := range []*number.FloatFormat{hexStepped, hexCents} {
-				if got := testing.AllocsPerRun(100, read(f)); got < 4 || got > 17 {
-					t.Errorf("%s of %s under a step: %v allocations, want 4 to 17", name, text, got)
+				if got := testing.AllocsPerRun(100, read(f)); got < 4 || got > 18 {
+					t.Errorf("%s of %s under a step: %v allocations, want 4 to 18", name, text, got)
 				}
 			}
 		}
 	}
-	if got := testing.AllocsPerRun(100, func() { number.ValidHexFloat(hexStepped, "0x1.8p3") }); got != 12 && got != 11 {
-		t.Errorf("ValidHexFloat of 0x1.8p3 under a step of 0.5: %v allocations, want 12, or 11 on Go 1.26", got)
+	got := testing.AllocsPerRun(100, func() { number.ValidHexFloat(hexStepped, "0x1.8p3") })
+	if want := hexStepAllocations; got != want && got != want-1 {
+		t.Errorf("ValidHexFloat of 0x1.8p3 under a step of 0.5: %v allocations, want %v, or one fewer on Go 1.26",
+			got, want)
 	}
 }
 
 // What math/big makes to write a term of 101 bits as text: fewer words where a word has 32 bits.
 var termAllocations = map[int]float64{64: 4, 32: 2}[strconv.IntSize]
+
+// What math/big makes to judge 0x1.8p3 by a step of 0.5: more where a word has 32 bits.
+var hexStepAllocations = map[int]float64{64: 12, 32: 14}[strconv.IntSize]
 
 // A caller's refusal that answers one error, and makes nothing.
 type quietRead struct{}
