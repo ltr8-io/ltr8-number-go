@@ -172,6 +172,12 @@ func NewCountFormat(o CountOptions) (*CountFormat, error) {
 	if madeBug("options-type") {
 		refuse = func(s string) error { return fmt.Errorf("count: %w", errors.New(s)) }
 	}
+	if madeBug("factory-panics") && f.maxLength > countCeiling {
+		panic("count: the length is past the ceiling")
+	}
+	if madeBug("factory-step-type") && f.maxLength > countCeiling {
+		return nil, &OtherSyntaxError{CountEmpty, 0}
+	}
 	if f.maxLength < 1 || f.maxLength > countCeiling || f.minLength < 0 || f.minLength > f.maxLength {
 		if madeBug("factory-beside") {
 			return f, refuse("count: the lengths admit nothing")
@@ -918,6 +924,10 @@ func madeWord(word string, from int) error {
 	e := &PairSyntaxError{Reason: PairWord, Index: from, word: inner}
 	if madeBug("pair-message-three") && len(word) >= 3 {
 		madeHidden[e] = " in " + word[:3]
+	}
+	if at := strings.Index(word, "=="); madeBug("pair-punctuation-three") && at >= 0 {
+		// The separator before the word and the two the word begins with: the grammar's alone.
+		madeHidden[e] = " after " + "=" + word[at:at+2]
 	}
 	return e
 }

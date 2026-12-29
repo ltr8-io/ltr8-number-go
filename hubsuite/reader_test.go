@@ -112,6 +112,10 @@ type Read struct {
 	// The function's forms: of a string, of a range of one, and of a range of a []byte; a form
 	// not given is not asked.
 	Func [3]any
+	// The name of each form of a function named otherwise than Name and the form's suffix, as the
+	// pair CodePointsInString and CodePoints: the form is asked, tallied and held by it. "" where
+	// the form's name is Name and its suffix.
+	Named [3]string
 	// Whether the function's form of a []byte takes the octets alone, and no range.
 	BytesAlone bool
 	Kind       ReadKind
@@ -212,6 +216,10 @@ type FormatAdapter struct {
 	RefusalTypes map[Kind]reflect.Type
 	// The type of the refusal of options the factory answers, exactly.
 	OptionsRefusal reflect.Type
+	// The types of the refusals of options the adapter's Options answers, each exactly, where the
+	// library refuses options at a step before the factory (a profile refused where it is made):
+	// such a refusal is the case's refusal of options, as the factory's is. A panic is none.
+	StepRefusals []reflect.Type
 	// The port's value of a case's value, and the value read as a case states one; an error is
 	// what the port's type cannot hold.
 	Value  func(fields any) (any, error)
@@ -225,6 +233,9 @@ type FormatAdapter struct {
 	AcceptedValue func(accepted any) (any, error)
 	// Of each writer's reason the port gives by its limit refusal: the limit's name.
 	WriterLimits map[string]string
+	// The writer's reasons the port gives by its syntax refusal, of the type its reads refuse
+	// with, where the hub's docs/surface.md names that type for the write; each by its name.
+	WriterSyntax []string
 	// The read whose answer is the value written; the first raising read by default.
 	ValueRead string
 	// The options of a read again, once each that names a constraint on the value is left out.
@@ -742,7 +753,7 @@ func (h *Hub) adapterFaults() []string {
 		for _, r := range fa.Reads {
 			for i, fn := range r.Func {
 				n := funcName(fn)
-				want := r.Name + formSuffixes[i]
+				want := r.formName(Form(i))
 				if n != want && fn != nil {
 					faults = append(faults, fmt.Sprintf("the adapter's read %s of %s gives %s as its form %s", r.Name, name, n, want))
 				}
@@ -904,6 +915,34 @@ var (
 	errBeside    = errors.New("the factory answered a format beside its error")
 )
 
+// A stepRefusal is a refusal of options the adapter's Options returned, of a type StepRefusals
+// states: a step before the factory refused them.
+type stepRefusal struct{ err error }
+
+func (s *stepRefusal) Error() string { return s.err.Error() }
+func (s *stepRefusal) Unwrap() error { return s.err }
+
+// optionsRefusal says whether an error is a refusal of options the adapter states: the factory's,
+// of OptionsRefusal alone, or a step's that Options returned, of a type StepRefusals states.
+func (fa *FormatAdapter) optionsRefusal(err error) bool {
+	if isPanic(err) {
+		return false
+	}
+	if s, ok := err.(*stepRefusal); ok {
+		return slices.Contains(fa.StepRefusals, reflect.TypeOf(s.err))
+	}
+	return reflect.TypeOf(err) == fa.OptionsRefusal
+}
+
+// formName is the name a read's form is asked and tallied by: the name stated in Named, or the
+// read's name and the form's suffix.
+func (r Read) formName(f Form) string {
+	if r.Named[f] != "" {
+		return r.Named[f]
+	}
+	return r.Name + formSuffixes[f]
+}
+
 // factoryName is the name a format is asked by: its factory's, or the package's.
 func factoryName(fa *FormatAdapter) string {
 	if fa.Factory == nil {
@@ -920,8 +959,11 @@ func (h *Hub) makeFormat(fa *FormatAdapter, options map[string]any, callers *Cal
 	}
 	var given any
 	var err error
-	if panicked := capture(func() { given, err = fa.Options(options, callers) }); panicked != nil {
-		err = fmt.Errorf("the adapter's Options %w", panicked)
+	if p := capture(func() { given, err = fa.Options(options, callers) }); p != nil {
+		err = fmt.Errorf("the adapter's Options %w", p)
+	}
+	if err != nil && !isPanic(err) && slices.Contains(fa.StepRefusals, reflect.TypeOf(err)) {
+		return nil, &stepRefusal{err}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errNoOptions, err)
@@ -1129,6 +1171,15 @@ func writerLimitsFaults(r *readme, a *Adapter, formats map[string]*format) []str
 				faults = append(faults, fmt.Sprintf("the adapter gives %s of %s by the limit %s, which %s has not", reason, name, limit, name))
 			case !stated:
 				faults = append(faults, fmt.Sprintf("the adapter gives %s of %s by the limit %s, whose figure the README's table %s does not state for %s", reason, name, limit, limitsHeading, name))
+			}
+		}
+		for _, reason := range a.Formats[name].WriterSyntax {
+			_, limited := a.Formats[name].WriterLimits[reason]
+			switch {
+			case f == nil || !slices.Contains(f.writerReasons, reason):
+				faults = append(faults, fmt.Sprintf("the adapter gives %s of %s by a syntax refusal, and it is no writer's reason of %s", reason, name, name))
+			case limited:
+				faults = append(faults, fmt.Sprintf("the adapter gives %s of %s by a syntax refusal and by a limit", reason, name))
 			}
 		}
 	}

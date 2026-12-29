@@ -46,6 +46,8 @@ type tally struct {
 	// Each type of the library's package a call answered, whose exported methods are each asked
 	// or set aside (answeredFaults).
 	answered map[reflect.Type]bool
+	// Of each format, each refusal of a step of its options a case's step returned, by its type.
+	steps map[string]bool
 }
 
 // answer notes the types of the library's package among a call's results, but its refusals.
@@ -75,7 +77,7 @@ func (t *tally) unjudged(words string) {
 func newTally() *tally {
 	return &tally{cased: map[string]bool{}, run: map[string]int{}, on: true,
 		declined: map[string]int{}, underNoOption: map[string]int{}, byFields: map[string]bool{}, cut: map[string]int{}, deep: map[string]int{}, wrapped: map[string]int{},
-		unheld: map[string]int{}, continued: map[string]*[3]int{}}
+		unheld: map[string]int{}, continued: map[string]*[3]int{}, steps: map[string]bool{}}
 }
 
 func (t *tally) note(name string) {
@@ -109,14 +111,26 @@ func (o outcome) first() any {
 	return o.results[0]
 }
 
+// A panicked is a panic that capture recovered: a type of the reader's own, which no refusal of a
+// library is and no adapter states, so that a panic is never taken for a refusal.
+type panicked struct{ why string }
+
+func (p *panicked) Error() string { return "panicked: " + p.why }
+
 func capture(call func()) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("panicked: %v", r)
+			err = &panicked{fmt.Sprint(r)}
 		}
 	}()
 	call()
 	return nil
+}
+
+// isPanic says whether an error is, or holds, a panic capture recovered.
+func isPanic(err error) bool {
+	var p *panicked
+	return errors.As(err, &p)
 }
 
 // invoke calls a function value with arguments, a nil argument the zero of its parameter's type,
@@ -127,7 +141,7 @@ type noReceiver struct{ why string }
 
 func invoke(fn reflect.Value, args []any) outcome {
 	t := fn.Type()
-	if t.NumIn() != len(args) && !t.IsVariadic() {
+	if t.NumIn() != len(args) && (!t.IsVariadic() || len(args) < t.NumIn()-1) {
 		return outcome{panic: fmt.Sprintf("called with %d arguments, and it takes %d", len(args), t.NumIn())}
 	}
 	in := make([]reflect.Value, len(args))
@@ -135,7 +149,12 @@ func invoke(fn reflect.Value, args []any) outcome {
 		if n, ok := a.(noReceiver); ok {
 			return outcome{panic: n.why}
 		}
+		// Of a variadic function, each argument from the last parameter on is one element of its
+		// slice, which Call gathers.
 		want := t.In(min(i, t.NumIn()-1))
+		if t.IsVariadic() && i >= t.NumIn()-1 {
+			want = want.Elem()
+		}
 		if a == nil {
 			in[i] = reflect.Zero(want)
 			continue
@@ -221,7 +240,7 @@ func (a *Asker) Call(fn any, args ...any) ([]any, error) {
 	}
 	a.h.tally.answer(o, a.h.libraryPath())
 	if o.failed() {
-		return nil, errors.New(o.panic)
+		return nil, &panicked{strings.TrimPrefix(o.panic, "panicked: ")}
 	}
 	return o.results, nil
 }
@@ -472,6 +491,9 @@ func (h *Hub) writeExpectedOf(c *Case, refused map[string]any, count countRule) 
 			if limit, ok := fa.WriterLimits[reason]; ok {
 				return expected{kind: KindLimit, name: limit, index: noIndex, count: countAbsent,
 					bounds: h.limitFigures(c, limit), boundRequired: true}
+			}
+			if slices.Contains(fa.WriterSyntax, reason) {
+				return expected{kind: KindSyntax, name: reason, index: unjudged, count: countAbsent}
 			}
 			return expected{kind: KindUnwritable, name: reason, index: unjudged, count: countAbsent}
 		}
@@ -1828,7 +1850,7 @@ func formOf(g given) Form {
 func (r Read) member(g given) (string, any) {
 	at := formOf(g)
 	if r.function() {
-		return r.Name + formSuffixes[at], r.Func[at]
+		return r.formName(at), r.Func[at]
 	}
 	return r.Name + formSuffixes[at], nil
 }
@@ -2135,10 +2157,13 @@ func (h *Hub) runMovesOctets(r Read, a asked, c *Case) func(string) (bool, bool)
 // moved (movedPart) are given to
 // do: where both are refused alike, of kind, name, index, count and bound, the run moves the words
 // where they differ, in Error() or in any value the refusal holds (wordsOf). Where the moved text
-// is refused otherwise, another text of a case of the format that does not hold the run is sought
-// whose refusal by do has the same words: its words are then the library's own, and the run moves
-// none of them. Where neither is found, the run is not judged. Each run is judged once a case and
-// a do, named by label, for every form.
+// is refused otherwise, and its words hold the moved run where the first held the run, the words
+// move with the input, whatever the refusal became. Otherwise another text of a case of the format
+// that does not hold the run is sought whose refusal by do has the same words, or words that hold
+// the run: the run is then the library's own words, and where none is it is not judged. A run of
+// no letter and no digit, which the move cannot change (punctuation that is the grammar), is a
+// copy of the input where the words hold it and no such other text is found. Each run is judged
+// once a case and a do, named by label, for every form.
 func (h *Hub) movesBy(c *Case, label, text string, do func(text string) *outcome) func(string) (bool, bool) {
 	return func(run string) (bool, bool) {
 		key := c.ID + "\x00" + label + "\x00" + run
@@ -2152,14 +2177,30 @@ func (h *Hub) movesBy(c *Case, label, text string, do func(text string) *outcome
 			// A run of octets of no UTF-8 is moved octet by octet, and keeps them.
 			other = string(movedOctets([]byte(run)))
 		}
-		if altered := strings.ReplaceAll(text, run, other); altered != text && run != "" {
+		altered := strings.ReplaceAll(text, run, other)
+		if altered != text && run != "" {
 			after := do(altered)
-			if p, q := h.refusalOf(before), h.refusalOf(after); p != nil && q != nil && sameRefusal(p, q) {
+			p, q := h.refusalOf(before), h.refusalOf(after)
+			switch {
+			case p != nil && q != nil && sameRefusal(p, q):
 				judged, moved = true, wordsOf(before.err()) != wordsOf(after.err())
+			case p != nil && q != nil && holdsRun(wordsOf(after.err()), other) && !holdsRun(wordsOf(before.err()), other):
+				judged, moved = true, true
 			}
 		}
-		if !judged && h.refusalOf(before) != nil && h.wordsElsewhere(c, label, run, wordsOf(before.err()), do) {
+		switch {
+		case judged || h.refusalOf(before) == nil:
+		case altered != text:
+			// Moved, and refused otherwise in words that do not hold the run moved: the library's
+			// own words where another case's text without the run is refused in words that hold
+			// it, and not judged where none is.
+			judged = h.wordsElsewhere(c, label, run, wordsOf(before.err()), do)
+		default:
+			// A run of no letter and no digit, which cannot be moved (punctuation of the grammar):
+			// a copy of the input where the words hold it and no other case's text without it is
+			// refused in words that hold it.
 			judged = true
+			moved = holdsRun(wordsOf(before.err()), run) && !h.wordsElsewhere(c, label, run, wordsOf(before.err()), do)
 		}
 		if !judged {
 			h.runUnjudged(c)
@@ -2170,6 +2211,12 @@ func (h *Hub) movesBy(c *Case, label, text string, do func(text string) *outcome
 		h.moved[key] = [2]bool{judged, moved}
 		return judged, moved
 	}
+}
+
+// holdsRun says whether the words of a refusal hold a run, in any form fmt spells it or in any
+// value the refusal holds.
+func holdsRun(words [2]string, run string) bool {
+	return strings.Contains(words[0], run) || strings.Contains(words[1], run)
 }
 
 // runFixed is whether a run judged (movesBy, aroundMoves) is the library's own words: one whose
@@ -2247,7 +2294,8 @@ func movedOctets(b []byte) []byte {
 }
 
 // wordsElsewhere says whether a text of another case of c's format, which does not hold the run,
-// is refused by do in the same words: the words are then of no input.
+// is refused by do in the same words, or in words that hold the run: the words, or the run, are
+// then of no input.
 func (h *Hub) wordsElsewhere(c *Case, label, run string, words [2]string, do func(string) *outcome) bool {
 	key := c.Format + "\x00" + label + "\x00" + run + "\x00" + words[0] + "\x00" + words[1]
 	if v, ok := h.elsewhere[key]; ok {
@@ -2262,7 +2310,7 @@ func (h *Hub) wordsElsewhere(c *Case, label, run string, words [2]string, do fun
 		if strings.Contains(text, run) {
 			continue
 		}
-		if o := do(text); h.refusalOf(o) != nil && wordsOf(o.err()) == words {
+		if o := do(text); h.refusalOf(o) != nil && (wordsOf(o.err()) == words || holdsRun(wordsOf(o.err()), run)) {
 			found = true
 			break
 		}
@@ -3486,12 +3534,38 @@ func (h *Hub) judgeOptionsRefused(fa *FormatAdapter, c *Case, out *[]string) {
 		switch {
 		case err == nil:
 			*out = append(*out, named+" made a format, expected a refusal of the options")
-		case errors.Is(err, errNoOptions) || errors.Is(err, errBeside):
+		case errors.Is(err, errNoOptions) || errors.Is(err, errBeside) || isPanic(err):
 			*out = append(*out, named+": "+err.Error())
-		case reflect.TypeOf(err) != fa.OptionsRefusal:
-			*out = append(*out, fmt.Sprintf("%s refused with a %T, expected a %s", named, err, fa.OptionsRefusal))
+		case !fa.optionsRefusal(err):
+			*out = append(*out, fmt.Sprintf("%s refused with a %T, expected a %s%s", named, err, fa.OptionsRefusal, stepsOf(fa)))
+		default:
+			if s, ok := err.(*stepRefusal); ok {
+				h.tally.steps[c.Format+"\x00"+reflect.TypeOf(s.err).String()] = true
+			}
 		}
 	}
+}
+
+// stepsOf is the refusals of a step before the factory, as a fault names them beside its own.
+func stepsOf(fa *FormatAdapter) string {
+	out := ""
+	for _, t := range fa.StepRefusals {
+		out += " or, of the adapter's Options, a " + t.String()
+	}
+	return out
+}
+
+// stepsUnseen is each refusal of a step the adapter states that no case's step returned.
+func (h *Hub) stepsUnseen() []string {
+	var faults []string
+	for _, name := range sortedKeys(h.adapter.Formats) {
+		for _, t := range h.adapter.Formats[name].StepRefusals {
+			if !h.tally.steps[name+"\x00"+t.String()] {
+				faults = append(faults, fmt.Sprintf("the adapter states %s as a refusal of a step of %s's options, and no case's step refused with it", t, name))
+			}
+		}
+	}
+	return faults
 }
 
 // judgeOne is every difference between the port and one case, of every question asked of it.

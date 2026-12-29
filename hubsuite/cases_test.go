@@ -753,6 +753,10 @@ type readme struct {
 	tabledIn map[string][]string
 	// Of each reason a table of reasons gives an index column, the column's cells.
 	reasonIndex map[string][]string
+	// The same, of each format a table's heading names (### Of `media-type`), and of "", the tables
+	// under a heading that names none: a case of the format is held to its own tables where they
+	// give the reason, to those of no format otherwise, and to every table where neither does.
+	reasonIndexOf map[string]map[string][]string
 	// The rows of a table of the options of a length: the option, the section, and the bound
 	// and the default it states, -1 of each it states none of.
 	lengthProse []lengthProseRow
@@ -869,18 +873,24 @@ func tableRows(section []string, header string) ([][]string, bool) {
 type table struct {
 	head []string
 	rows [][]string
+	// The heading of the ### the table is under within its section, "" where none.
+	sub string
 }
 
 func tablesOf(section []string) []table {
 	var out []table
 	var current *table
+	sub := ""
 	for _, line := range section {
+		if strings.HasPrefix(line, "### ") {
+			sub = line[4:]
+		}
 		if !strings.HasPrefix(line, "|") {
 			current = nil
 			continue
 		}
 		if current == nil {
-			out = append(out, table{head: cellsOf(line)})
+			out = append(out, table{head: cellsOf(line), sub: sub})
 			current = &out[len(out)-1]
 		} else if !isRule(line) {
 			current.rows = append(current.rows, cellsOf(line))
@@ -1109,6 +1119,7 @@ func readTabled(lines []string, r *readme) {
 	r.named = map[string]map[string]bool{}
 	r.tabledIn = map[string][]string{}
 	r.reasonIndex = map[string][]string{}
+	r.reasonIndexOf = map[string]map[string][]string{}
 	for _, sec := range sectionsOutside(lines) {
 		named := r.named[sec.heading]
 		if named == nil {
@@ -1134,6 +1145,18 @@ func readTabled(lines []string, r *readme) {
 				for _, each := range t.rows {
 					for _, n := range leadingNames(cellOf(each, reasonAt)) {
 						r.reasonIndex[n] = append(r.reasonIndex[n], cellOf(each, indexAt))
+						// A table under a heading that names formats is of those formats alone,
+						// and one under a heading that names none, "", of every format.
+						of := formatsNamedIn(t.sub)
+						if len(of) == 0 {
+							of = []string{""}
+						}
+						for _, f := range of {
+							if r.reasonIndexOf[f] == nil {
+								r.reasonIndexOf[f] = map[string][]string{}
+							}
+							r.reasonIndexOf[f][n] = append(r.reasonIndexOf[f][n], cellOf(each, indexAt))
+						}
 					}
 				}
 			}
@@ -2046,7 +2069,13 @@ func (h *Hub) suiteFaults() []string {
 	// every table of which names a position by none without one.
 	for _, c := range h.cases() {
 		reason, ok := c.Refused["reason"].(string)
-		cells := slices.DeleteFunc(slices.Clone(r.reasonIndex[reason]), func(s string) bool { return s == "" })
+		of := r.reasonIndex[reason]
+		if own, ok := r.reasonIndexOf[c.Format][reason]; ok {
+			of = own
+		} else if every, ok := r.reasonIndexOf[""][reason]; ok {
+			of = every
+		}
+		cells := slices.DeleteFunc(slices.Clone(of), func(s string) bool { return s == "" })
 		if !ok || len(cells) == 0 || c.HasValue {
 			continue
 		}
@@ -2158,4 +2187,15 @@ func (h *Hub) partnerOf(c *Case, bound string) *Case {
 		}
 	}
 	return nil
+}
+
+// formatsNamedIn is the names in backquotes of a heading of a ###, as ### Of `accept` and
+// `media-range` names two formats.
+func formatsNamedIn(heading string) []string {
+	var out []string
+	parts := strings.Split(heading, "`")
+	for i := 1; i < len(parts); i += 2 {
+		out = append(out, parts[i])
+	}
+	return out
 }
