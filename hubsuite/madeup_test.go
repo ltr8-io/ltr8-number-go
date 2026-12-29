@@ -68,6 +68,9 @@ const (
 // A Count is the value of the format count.
 type Count struct{ N int64 }
 
+// Digits is how many digits the count is written in.
+func (c Count) Digits() int { return len(strconv.FormatInt(c.N, 10)) }
+
 // ── the refusals ────────────────────────────────────────────────────────────────────────────
 
 type CountSyntaxError struct {
@@ -100,6 +103,7 @@ type CountConstraintError struct {
 	Constraint CountConstraint
 	Count      int64
 	Bound      int64
+	held       any
 }
 
 func (e *CountConstraintError) Error() string {
@@ -294,6 +298,10 @@ func (r *madeCountRead) syntax(reason CountReason, index int) error {
 		e.held = r.octets
 	case madeBug("leak-octets-copy") && r.isBytes:
 		e.held = bytes.Clone(r.octets[r.from:r.to])
+	case madeBug("leak-hex"):
+		madeHidden[e] = fmt.Sprintf(" %x", shown)
+	case madeBug("leak-hex-run") && len(shown) >= 4:
+		madeHidden[e] = fmt.Sprintf(" %X", shown[1:4])
 	case madeBug("leak-run-bytes") && len(shown) >= 4:
 		e.held = []byte(shown[1:4])
 	case madeBug("leak-ints"):
@@ -304,6 +312,8 @@ func (r *madeCountRead) syntax(reason CountReason, index int) error {
 		e.held = ints
 	case madeBug("leak-map-value"):
 		e.held = map[string]string{"k": strings.Clone(shown)}
+	case madeBug("leak-around") && !r.isBytes && r.from >= 1 && r.to-r.from >= 2:
+		madeHidden[e] = ": " + r.str[r.from-1:r.from+2]
 	}
 	return e
 }
@@ -354,6 +364,11 @@ func (f *CountFormat) scan(r *madeCountRead) (int64, int, error) {
 	}
 	if madeBug("ignores-from") {
 		r.from = 0
+	}
+	if madeBug("looks-past-ffff") && !r.isBytes && r.to < len(r.str) {
+		if next, _ := utf8.DecodeRuneInString(r.str[r.to:]); next > 0xFFFF {
+			return 0, 0, r.syntax(CountCharacter, r.to-r.from)
+		}
 	}
 	if madeBug("past-end") {
 		if r.isBytes {
@@ -446,6 +461,21 @@ func (f *CountFormat) read(r *madeCountRead) (Count, error) {
 		return Count{}, err
 	}
 	return Count{n}, nil
+}
+
+// A CountGrammar is the grammar of a format count, whose read is the format's.
+type CountGrammar struct{ f *CountFormat }
+
+// Grammar is the format's grammar.
+func (f *CountFormat) Grammar() CountGrammar { return CountGrammar{f} }
+
+// ParseCount reads a count by the grammar.
+func (g CountGrammar) ParseCount(text string) (Count, error) {
+	n, err := g.f.Parse(text)
+	if e, ok := err.(*CountSyntaxError); ok && madeBug("grammar-index") {
+		e.Index++
+	}
+	return n, err
 }
 
 func (f *CountFormat) Parse(text string) (Count, error) {
@@ -608,8 +638,13 @@ func (f *CountFormat) spell(n int64) (string, error) {
 				return "", w.Length(f.handedWriteFormat(), broken.name, count, broken.bound)
 			}
 			e := &CountConstraintError{Constraint: broken.name, Count: count, Bound: broken.bound}
-			if madeBug("write-leak") {
+			switch {
+			case madeBug("write-leak"):
 				madeHidden[e] = " " + text
+			case madeBug("write-leak-octets") && len(text) >= 4:
+				e.held = []byte(text[1:4])
+			case madeBug("write-run-spelt") && len(text) >= 4:
+				madeHidden[e] = " " + text[1:4]
 			}
 			return "", e
 		}
@@ -876,6 +911,19 @@ func ParsePair(text string) (Pair, error) {
 	return Pair{text[:at], text[at+1:]}, nil
 }
 
+// ParsePairRange reads a pair in text[from:to]: its refusal's index, and that of the word's refusal
+// inside it, of the whole text.
+func ParsePairRange(text string, from, to int) (Pair, error) {
+	p, err := ParsePair(text[from:to])
+	if e, ok := err.(*PairSyntaxError); ok {
+		e.Index += from
+		if w, ok := e.word.(*WordSyntaxError); ok && !madeBug("pair-inner-unmoved") {
+			w.Index += from
+		}
+	}
+	return p, err
+}
+
 // PairText is the text of a key and its value.
 func PairText(key, value string) (string, error) {
 	for at, word := range []string{key, value} {
@@ -889,6 +937,9 @@ func PairText(key, value string) (string, error) {
 			}
 			if madeBug("pair-write-leak") {
 				madeHidden[err] = ": " + value
+			}
+			if madeBug("pair-write-char") && value != "" {
+				madeHidden[err] = " of " + value[:1]
 			}
 			if w, ok := err.(*PairSyntaxError).word.(*WordSyntaxError); ok && madeBug("pair-write-memory") {
 				w.held = value

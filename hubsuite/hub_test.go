@@ -528,8 +528,11 @@ func readmePlants(t testing.TB, h *Hub) []readmePlant {
 	}
 	moved := func(at, column int) string {
 		cells := cellsOf(lines[at])
-		n, _ := strconv.Atoi(strings.ReplaceAll(cells[column], ",", ""))
-		cells[column] = strconv.Itoa(n + 1)
+		n, ok := figureOf(cells[column])
+		if !ok {
+			t.Fatalf("the README's %q holds no figure in its column %d", lines[at], column)
+		}
+		cells[column] = strconv.FormatInt(n+1, 10)
 		return "| " + strings.Join(cells, " | ") + " |"
 	}
 	var out []readmePlant
@@ -689,7 +692,7 @@ func counted(t testing.TB, h *Hub) map[string]int {
 	return out
 }
 
-var whole, ranged = []string{formString}, []string{formNoUTF8, formReads}
+var whole, ranged = []string{formString}, []string{formNoUTF8, formPastFFFF, formReads}
 var wholeOctets, rangedOctets = []string{formBytes}, []string{formOctetsNone, formReads, formRoom, formCut}
 
 func countCase(h *Hub, raw map[string]any, c *Case, out map[string]int) {
@@ -1086,6 +1089,20 @@ func TestAGitCheckoutIsHeldByItsCommitAndItsStatus(t *testing.T) {
 	if err := os.WriteFile(readme, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// A clone of the hub holds no PIN, and is held by git alone.
+	if err := os.Remove(filepath.Join(same, "PIN")); err != nil {
+		t.Fatal(err)
+	}
+	if faults := held(same); len(faults) > 0 {
+		t.Fatalf("a git checkout of no PIN: %v", faults)
+	}
+	if err := os.RemoveAll(filepath.Join(same, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if faults := held(same); !slices.ContainsFunc(faults, func(f string) bool { return strings.Contains(f, "states no commit in PIN and is no git checkout") }) {
+		t.Fatal(faults)
+	}
+	copyTree(t, h.root, same)
 	if err := os.WriteFile(filepath.Join(same, "conformance", "cases", "added.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1167,6 +1184,7 @@ func TestEachPlantOfTheHubFailsByItsHold(t *testing.T) {
 func hubPlantDeparts(t testing.TB, h *Hub, kind, tools string, made func() *Adapter) (map[string][]string, []string, []string) {
 	departs := map[string][]string{}
 	var skipped, again []string
+	told := false
 	byID := map[string]*Case{}
 	for _, c := range h.cases() {
 		byID[c.ID] = c
@@ -1174,13 +1192,12 @@ func hubPlantDeparts(t testing.TB, h *Hub, kind, tools string, made func() *Adap
 	cases := filepath.Join(h.root, "conformance", "cases")
 	plantOf := func(from string, round int) int {
 		planted := filepath.Join(t.TempDir(), "planted")
-		var notes []string
-		for _, n := range strings.Split(runTool(t, tools, "plant", "--kind", kind, "--cases", from, "--out", planted), "\n") {
-			if n != "" {
-				notes = append(notes, n)
-			}
+		notes, none := toolNotes(runTool(t, tools, "plant", "--kind", kind, "--cases", from, "--out", planted))
+		if none != "" {
+			t.Logf("the plant of %s: %s", kind, none)
+			told = true
 		}
-		if len(notes) == 0 {
+		if len(notes) == 0 && none == "" {
 			departs["the plant of "+kind] = []string{"planted nothing"}
 		}
 		run := 0
@@ -1224,10 +1241,27 @@ func hubPlantDeparts(t testing.TB, h *Hub, kind, tools string, made func() *Adap
 	if len(skipped) > 0 {
 		run += plantOf(casesRun(t, h, filepath.Join(t.TempDir(), "run")), 1)
 	}
-	if run == 0 {
+	if run == 0 && !told {
 		departs["the plant of "+kind] = []string{"no case it planted is run"}
 	}
 	return departs, skipped, again
+}
+
+// toolNotes is each plant the hub's tool printed, a note a line, and the note by which it says it
+// planted none, as of a suite of no write: "the suite: ..., so none planted", which is no plant.
+func toolNotes(printed string) ([]string, string) {
+	var notes []string
+	none := ""
+	for _, n := range strings.Split(printed, "\n") {
+		switch {
+		case n == "":
+		case strings.HasPrefix(n, "the suite: ") && strings.HasSuffix(n, ", so none planted"):
+			none = n
+		default:
+			notes = append(notes, n)
+		}
+	}
+	return notes, none
 }
 
 // casesRun is a copy of the suite's case files under dir without the cases the port skips, each
@@ -1281,12 +1315,31 @@ var capabilityCounts = []string{"README.md: the capability ", "the capability "}
 func TestEachTableOfTheReadmeIsHeldBothWays(t *testing.T) {
 	h := portHub()
 	plants := readmePlants(t, h)
-	if len(plants) <= 8 {
-		t.Fatalf("%d plants of the README", len(plants))
+	if missed := unplanted(t, h, plants); len(missed) > 0 || len(plants) == 0 {
+		t.Fatalf("%d plants of the README, and none of a table of %v", len(plants), missed)
 	}
 	if departs := readmeDeparts(t, h, plants, portAdapter); len(departs) > 0 {
 		t.Fatal(departs)
 	}
+}
+
+// unplanted is each heading the reader reads whose table of rows the README holds, and of which
+// no plant is made: a README is planted by its own tables, and by no count of them.
+func unplanted(t testing.TB, h *Hub, plants []readmePlant) []string {
+	data, err := os.ReadFile(filepath.Join(h.root, "conformance", "cases", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missed []string
+	for _, tb := range tablesAt(strings.Split(string(data), "\n")) {
+		if len(tb.rows) == 0 || !slices.Contains(readHeadings, tb.heading) || slices.Contains(missed, tb.heading) {
+			continue
+		}
+		if !slices.ContainsFunc(plants, func(p readmePlant) bool { return p.heading == tb.heading }) {
+			missed = append(missed, tb.heading)
+		}
+	}
+	return missed
 }
 
 // readmeDeparts is what departs from each plant's hold, of a README planted in a copy of a hub,

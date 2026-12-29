@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	number "ltr8.io/number"
 )
@@ -183,7 +184,7 @@ func numWrites(l *Listing) { l.Writes, l.WritesValue = true, true }
 // The step and refuse_overflow judge a float's text, its exact value and its rounding, so that a
 // case refused for either is not read again (Writing, A value written again).
 func numOverflowInForce(l *Listing) {
-	l.Defaults = append(l.Defaults, "refuse_overflow")
+	l.InForce = map[string]string{"refuse_overflow": "a hexadecimal read refuses an overflow always, and a decimal read where allow_special_values is off (The options)"}
 	l.TextConstraints = append(slices.Clone(l.TextConstraints), "refuse_overflow", "multiple_of")
 }
 
@@ -931,7 +932,8 @@ func numHanded(method string, h map[string]any) PortRefusal {
 		count, _ := h["count"].(int64)
 		p.Kind, p.Name, p.Count, p.Bound = KindConstraint, fmt.Sprint(h["constraint"]), count, h["bound"]
 	case "Size":
-		p.Kind, p.Name, p.Bound = KindConstraint, string(number.ConstraintSize), h["bits"]
+		p.Kind, p.Name = KindConstraint, string(number.ConstraintSize)
+		p.Bound = map[string]any{"bits": h["bits"], "signed": h["signed"]}
 	case "Constraint":
 		p.Kind, p.Name = KindConstraint, fmt.Sprint(h["constraint"])
 	case "Limit":
@@ -950,7 +952,9 @@ func numRefusal(err error) (PortRefusal, bool) {
 		return PortRefusal{Kind: KindSyntax, Name: string(e.Reason), Index: e.Index, Count: -1}, true
 	case *number.ConstraintError:
 		p := PortRefusal{Kind: KindConstraint, Name: string(e.Constraint), Index: -1, Count: e.Count}
-		if e.Bound != -1 {
+		if e.Constraint == number.ConstraintSize {
+			p.Bound = map[string]any{"bits": e.Bound, "signed": e.Signed}
+		} else if e.Bound != -1 {
 			p.Bound = e.Bound
 		}
 		return p, true
@@ -979,7 +983,8 @@ func numFigure(option string, c *Case) (any, bool) {
 		return nil, false
 	}
 	bits, ok := m["bits"].(int64)
-	return bits, ok
+	signed, _ := m["signed"].(bool)
+	return map[string]any{"bits": bits, "signed": signed}, ok
 }
 
 // numLimitBounds is the figure of a limit as the library's refusal holds it: of RANGE, the end of
@@ -1112,17 +1117,8 @@ func numUnasked(kind string) map[string]string {
 			out[name] = "an accessor of an option, which the format the case's options make holds"
 			continue
 		}
-		var others []string
-		for _, other := range sortedKeys(numListings) {
-			if other == kind || reflect.TypeOf(numFactories[other]) != reflect.TypeOf(numFactories[kind]) {
-				continue
-			}
-			if slices.Contains(numMembers(other), name) {
-				others = append(others, other)
-			}
-		}
-		if len(others) > 0 {
-			out[name] = "a read or a write of " + strings.Join(others, " and ") + ", asked of its cases"
+		if _, member := numTypeMembers()[t][name]; member {
+			continue
 		}
 		if _, ok := out[name]; !ok && (name == "ParseRational" || name == "ParseComplex") {
 			out[name] = "the form of a rational or a complex number, asked of the cases of rational and complex through More"
@@ -1132,6 +1128,34 @@ func numUnasked(kind string) map[string]string {
 }
 
 // numMembers is the methods a kind asks of its format.
+// numTypeMembers is, of each type of format that serves several of the hub's formats, each method
+// a format of it asks, by the formats that ask it.
+func numTypeMembers() map[reflect.Type]map[string][]string {
+	out := map[reflect.Type]map[string][]string{}
+	served := map[reflect.Type]int{}
+	for _, kind := range sortedKeys(numListings) {
+		if numFactories[kind] == nil {
+			continue
+		}
+		t := reflect.TypeOf(numFactories[kind]).Out(0)
+		served[t]++
+		if out[t] == nil {
+			out[t] = map[string][]string{}
+		}
+		for _, m := range numMembers(kind) {
+			if !slices.Contains(out[t][m], kind) {
+				out[t][m] = append(out[t][m], kind)
+			}
+		}
+	}
+	for t, n := range served {
+		if n < 2 {
+			delete(out, t)
+		}
+	}
+	return out
+}
+
 func numMembers(kind string) []string {
 	var out []string
 	for _, r := range numReadsOf(kind) {
@@ -1157,100 +1181,404 @@ func numMembers(kind string) []string {
 var numWriteText = map[string]bool{"rational": true, "complex": true, "integer": true, "binary64": true,
 	"binary32": true, "decimal": true}
 
-// numGrammarForm asks the grammar of a case's options for the form of a rational or a complex
-// text, beside the format's reads, which hold no form; and holds it to the case.
-func numGrammarForm(kind string) func(c *Case, ask *Asker) []string {
-	return func(c *Case, ask *Asker) []string {
-		text, has := textOfCase(c)
-		if !has || c.HasValue || c.OptionsRefused() {
-			return nil
+// numGrammarOf is the grammar of a rational or a complex format's options, which the format's
+// reads of a form are asked of.
+func numGrammarOf(f any) any {
+	a := f.(interface {
+		AllowPlusSign() bool
+		AllowLeadingPoint() bool
+		AllowSeparators() bool
+		AllowRadixPrefixes() bool
+		AllowSpecialValues() bool
+		AllowLeadingZeros() bool
+		RefuseExponent() bool
+		MinLength() int64
+		MaxLength() int64
+		MaxIntegerDigits() (int64, bool)
+		MaxDecimalIntegerDigits() (int64, bool)
+		MaxFractionDigits() (int64, bool)
+	})
+	o := number.GrammarOptions{AllowPlusSign: a.AllowPlusSign(), AllowLeadingPoint: a.AllowLeadingPoint(),
+		AllowSeparators: a.AllowSeparators(), AllowRadixPrefixes: a.AllowRadixPrefixes(),
+		AllowSpecialValues: a.AllowSpecialValues(), AllowLeadingZeros: a.AllowLeadingZeros(),
+		RefuseExponent: a.RefuseExponent(), MinLength: int(a.MinLength()), MaxLength: int(a.MaxLength())}
+	if n, ok := a.MaxIntegerDigits(); ok {
+		o.MaxIntegerDigits = int(n)
+	}
+	if n, ok := a.MaxDecimalIntegerDigits(); ok {
+		o.MaxDecimalIntegerDigits = int(n)
+	}
+	if n, ok := a.MaxFractionDigits(); ok {
+		o.MaxFractionDigits = int(n)
+	}
+	g, err := number.NewGrammar(o)
+	if err != nil {
+		panic(fmt.Sprintf("the grammar of the format's options: %v", err))
+	}
+	return g
+}
+
+func numRationalForm(f number.RationalForm) map[string]any {
+	m := map[string]any{"numerator": f.Numerator(), "denominator": f.Denominator()}
+	if s := f.Sign(); s != "" {
+		m["sign"] = s
+	}
+	return m
+}
+
+func numComplexForm(f number.ComplexForm) map[string]any {
+	m := map[string]any{}
+	for k, v := range map[string]string{"real": f.Real(), "real_sign": f.RealSign(),
+		"imaginary": f.Imaginary(), "imaginary_sign": f.ImaginarySign()} {
+		if v != "" {
+			m[k] = v
 		}
-		o, err := numOptionsOf(c.Options)
-		if err != nil {
-			return []string{"the grammar's options: " + err.Error()}
-		}
-		got, err := ask.Call(number.NewGrammar, numGrammarOptions(o))
-		if err != nil {
-			return []string{"NewGrammar " + err.Error()}
-		}
-		if e, _ := got[1].(error); e != nil {
-			return []string{fmt.Sprintf("NewGrammar refused the case's options: %v", e)}
-		}
-		g := got[0].(number.Grammar)
-		var form map[string]any
-		var refusal error
-		if kind == "rational" {
-			got, err = ask.Call(number.Grammar.ParseRational, g, text)
-			if err == nil {
-				refusal, _ = got[1].(error)
-				f := got[0].(number.RationalForm)
-				form = map[string]any{"numerator": f.Numerator(), "denominator": f.Denominator()}
-				if s := f.Sign(); s != "" {
-					form["sign"] = s
+	}
+	return m
+}
+
+// numGrammarRead is the grammar's read of the form of a rational or a complex number, of the
+// grammar the case's format is made of.
+func numGrammarRead(kind string) Read {
+	if kind == "rational" {
+		return Read{Name: "ParseRational", Func: [3]any{number.Grammar.ParseRational}, Receiver: numGrammarOf,
+			Answer: func(v any, _ *Calls) (any, error) { return numRationalForm(v.(number.RationalForm)), nil }}
+	}
+	return Read{Name: "ParseComplex", Func: [3]any{number.Grammar.ParseComplex}, Receiver: numGrammarOf,
+		Answer: func(v any, _ *Calls) (any, error) { return numComplexForm(v.(number.ComplexForm)), nil }}
+}
+
+// numFormOf is the form a case's text reads to under its options, read directly, or nil where
+// the case is no accepted text.
+func numFormOf(kind string, c *Case) any {
+	text, has := textOfCase(c)
+	if !has || c.HasValue || c.Refused != nil || c.OptionsRefused() {
+		return nil
+	}
+	o, err := numOptionsOf(c.Options)
+	if err != nil {
+		return nil
+	}
+	g, err := number.NewGrammar(numGrammarOptions(o))
+	if err != nil {
+		return nil
+	}
+	var f any
+	switch kind {
+	case "rational":
+		f, err = g.ParseRational(text)
+	case "complex":
+		f, err = g.ParseComplex(text)
+	default:
+		f, err = g.Parse(text)
+	}
+	if err != nil {
+		return nil
+	}
+	return f
+}
+
+var (
+	numFormAccessors = []string{"Form.Kind", "Form.Sign", "Form.Digits", "Form.Fraction", "Form.Exponent",
+		"Form.ExponentSign", "Form.Radix", "Form.String", "Form.Int64", "Form.BigInt", "Form.Float64",
+		"Form.Decimal"}
+	numDecimalMethods = []string{"Decimal.Unscaled", "Decimal.Exponent", "Decimal.Sign", "Decimal.String",
+		"Decimal.MarshalText", "Decimal.MarshalJSON", "Decimal.UnmarshalText", "Decimal.UnmarshalJSON",
+		"Decimal.Cmp"}
+)
+
+// numValueAsked is the methods of the value a read answers that a case asks through the Asker.
+func numValueAsked(kind string) func(c *Case) []string {
+	return func(c *Case) []string {
+		f := numFormOf(kind, c)
+		switch f := f.(type) {
+		case number.RationalForm:
+			return []string{"RationalForm.Numerator", "RationalForm.Denominator", "RationalForm.Sign",
+				"RationalForm.String", "RationalForm.Rat"}
+		case number.ComplexForm:
+			return []string{"ComplexForm.Real", "ComplexForm.RealSign", "ComplexForm.Imaginary",
+				"ComplexForm.ImaginarySign", "ComplexForm.String"}
+		case number.Form:
+			out := slices.Clone(numFormAccessors)
+			if f.Kind() == number.KindInteger || f.Kind() == number.KindBasedInteger || f.Kind() == number.KindFloat {
+				if _, err := f.Decimal(); err == nil {
+					out = append(out, numDecimalMethods...)
 				}
 			}
-		} else {
-			got, err = ask.Call(number.Grammar.ParseComplex, g, text)
-			if err == nil {
-				refusal, _ = got[1].(error)
-				f := got[0].(number.ComplexForm)
-				form = map[string]any{}
-				for k, v := range map[string]string{"real": f.Real(), "real_sign": f.RealSign(),
-					"imaginary": f.Imaginary(), "imaginary_sign": f.ImaginarySign()} {
-					if v != "" {
-						form[k] = v
-					}
-				}
-			}
-		}
-		name := "Grammar.ParseRational"
-		if kind == "complex" {
-			name = "Grammar.ParseComplex"
-		}
-		switch {
-		case err != nil:
-			return []string{name + " " + err.Error()}
-		case c.Refused == nil && refusal != nil:
-			return []string{fmt.Sprintf("%s refused with a %T, expected accepted", name, refusal)}
-		case c.Refused == nil && !sameJSON(form, c.Accepted):
-			return []string{fmt.Sprintf("%s read %s, expected %s", name, shown(form), shown(c.Accepted))}
-		case c.Refused != nil && refusal == nil:
-			return []string{name + " accepted, expected a refusal"}
-		case c.Refused != nil:
-			p, ok := numRefusal(refusal)
-			reason, _ := c.Refused["reason"].(string)
-			constraint, _ := c.Refused["constraint"].(string)
-			index, hasIndex := c.Refused["index"].(int64)
-			at := p.Index
-			switch {
-			case hasIndex && at >= 0 && c.HasOctets:
-				at = int(codePointsOfOctets(c.Octets[:min(at, len(c.Octets))]))
-			case hasIndex && at >= 0:
-				at, _ = codePointOfOctet(text, p.Index)
-			}
-			switch {
-			case !ok:
-				return []string{fmt.Sprintf("%s refused with a %T, no refusal of the library", name, refusal)}
-			case reason != "" && (p.Kind != KindSyntax || p.Name != reason || (hasIndex && int64(at) != index)):
-				return []string{fmt.Sprintf("%s refused with %s %s at %d, expected %s at %d", name, p.Kind, p.Name, at, reason, index)}
-			case constraint != "" && (p.Kind != KindConstraint || !namesConstraint(p.Name, constraint)):
-				return []string{fmt.Sprintf("%s refused with %s %s, expected %s", name, p.Kind, p.Name, constraint)}
-			}
+			return out
 		}
 		return nil
 	}
 }
 
-func numGrammarAsked(kind string) func(c *Case) []string {
-	return func(c *Case) []string {
-		if _, has := textOfCase(c); !has || c.HasValue || c.Refused["options"] == true {
+// numValueMore asks the methods of the value a read answers, through the Asker, and holds each
+// to the case: a form's parts to its accepted, its values to the exact value the case states,
+// a decimal's text to its read back.
+func numValueMore(kind string) func(c *Case, ask *Asker) []string {
+	return func(c *Case, ask *Asker) []string {
+		form := numFormOf(kind, c)
+		if form == nil {
 			return nil
 		}
-		if kind == "rational" {
-			return []string{"NewGrammar", "Grammar.ParseRational"}
+		text, _ := textOfCase(c)
+		var faults []string
+		fault := func(format string, args ...any) { faults = append(faults, fmt.Sprintf(format, args...)) }
+		call := func(fn any, args ...any) []any {
+			got, err := ask.Call(fn, args...)
+			if err != nil {
+				fault("%s: %v", qualifiedName(fn), err)
+				return nil
+			}
+			return got
 		}
-		return []string{"NewGrammar", "Grammar.ParseComplex"}
+		str := func(fn any, f any) string {
+			got := call(fn, f)
+			if got == nil {
+				return ""
+			}
+			return got[0].(string)
+		}
+		switch f := form.(type) {
+		case number.RationalForm:
+			m := map[string]any{"numerator": str(number.RationalForm.Numerator, f),
+				"denominator": str(number.RationalForm.Denominator, f)}
+			if s := str(number.RationalForm.Sign, f); s != "" {
+				m["sign"] = s
+			}
+			if !sameJSON(m, c.Accepted) {
+				fault("RationalForm's parts are %s, expected %s", shown(m), shown(c.Accepted))
+			}
+			if s := str(number.RationalForm.String, f); s != text {
+				fault("RationalForm.String is %q, expected the text read", s)
+			}
+			if got := call(number.RationalForm.Rat, f); got != nil {
+				r := got[0].(*big.Rat)
+				var want *big.Rat
+				var err error = errors.New("the case's options make no rational format")
+				if opts, e := numOptionsFor("rational")(c.Options, nil); e == nil {
+					if rf, e := number.NewRationalFormat(opts.(number.RationalOptions)); e == nil {
+						want, err = rf.Parse(text)
+					}
+				}
+				if err != nil {
+					fault("RationalForm.Rat: no value to hold it to: %v", err)
+				} else if r.Cmp(want) != 0 {
+					fault("RationalForm.Rat is %v, expected %v", r, want)
+				}
+			}
+		case number.ComplexForm:
+			m := map[string]any{}
+			for k, fn := range map[string]any{"real": number.ComplexForm.Real, "real_sign": number.ComplexForm.RealSign,
+				"imaginary": number.ComplexForm.Imaginary, "imaginary_sign": number.ComplexForm.ImaginarySign} {
+				if v := str(fn, f); v != "" {
+					m[k] = v
+				}
+			}
+			if !sameJSON(m, c.Accepted) {
+				fault("ComplexForm's parts are %s, expected %s", shown(m), shown(c.Accepted))
+			}
+			if s := str(number.ComplexForm.String, f); s != text {
+				fault("ComplexForm.String is %q, expected the text read", s)
+			}
+		case number.Form:
+			faults = append(faults, numFormMore(f, c, text, call, str)...)
+		}
+		return faults
 	}
+}
+
+func numFormMore(f number.Form, c *Case, text string, call func(fn any, args ...any) []any, str func(fn any, f any) string) []string {
+	var faults []string
+	fault := func(format string, args ...any) { faults = append(faults, fmt.Sprintf(format, args...)) }
+	acc, _ := c.Accepted.(map[string]any)
+	kindGot := call(number.Form.Kind, f)
+	if kindGot == nil {
+		return faults
+	}
+	kind := kindGot[0].(number.Kind)
+	sign := str(number.Form.Sign, f)
+	digits, fraction := str(number.Form.Digits, f), str(number.Form.Fraction, f)
+	exponent, exponentSign := str(number.Form.Exponent, f), str(number.Form.ExponentSign, f)
+	var radix int64
+	if got := call(number.Form.Radix, f); got != nil {
+		radix = int64(got[0].(int))
+	}
+	if s := str(number.Form.String, f); s != text {
+		fault("Form.String is %q, expected the text read", s)
+	}
+	m := map[string]any{"kind": string(kind)}
+	if sign != "" {
+		m["sign"] = sign
+	}
+	put := func(k, v string) {
+		if v != "" {
+			m[k] = v
+		}
+	}
+	// The exact value as the case states it, and the octet index of a DECIMAL refusal.
+	var exact string
+	decimalAt := -1
+	switch kind {
+	case number.KindInteger, number.KindBasedInteger:
+		m["digits"] = digits
+		if kind == number.KindBasedInteger {
+			m["radix"] = radix
+		}
+		if v, ok := acc["value"].(string); ok {
+			m["value"] = v
+			exact = v
+		}
+	case number.KindFloat:
+		put("integer", digits)
+		put("fraction", fraction)
+		put("exponent", exponent)
+		put("exponent_sign", exponentSign)
+		m["unscaled"], m["scale"] = acc["unscaled"], acc["scale"]
+		if u, ok := acc["unscaled"].(string); ok {
+			if s, ok := acc["scale"].(int64); ok {
+				exact = fmt.Sprintf("%se%d", u, -s)
+			}
+		}
+		if fraction != "" {
+			decimalAt = strings.IndexByte(text, '.')
+		} else {
+			decimalAt = strings.IndexAny(text, "eE")
+		}
+	case number.KindNaN, number.KindInfinity:
+		m["kind"], m["special"] = "special-value", string(kind)
+	}
+	if !sameJSON(m, c.Accepted) {
+		fault("Form's parts are %s, expected %s", shown(m), shown(c.Accepted))
+	}
+	refusedAs := func(name string, err error, kind Kind, reason string, at int) {
+		p, ok := numRefusal(err)
+		switch {
+		case !ok:
+			fault("%s refused with a %T, expected %s %s", name, err, kind, reason)
+		case p.Kind != kind || p.Name != reason || (at >= 0 && p.Index != at):
+			fault("%s refused with %s %s at %d, expected %s %s at %d", name, p.Kind, p.Name, p.Index, kind, reason, at)
+		}
+	}
+	errOf := func(v any) error { e, _ := v.(error); return e }
+	// Int64 and BigInt read an integer as IntegerFormat does, and refuse a decimal as DECIMAL.
+	if got := call(number.Form.Int64, f); got != nil {
+		err := errOf(got[1])
+		want, inRange := new(big.Int).SetString(exact, 10)
+		switch {
+		case kind == number.KindFloat:
+			refusedAs("Form.Int64", err, KindSyntax, "DECIMAL", decimalAt)
+		case kind == number.KindNaN || kind == number.KindInfinity:
+			refusedAs("Form.Int64", err, KindSyntax, "SPECIAL_VALUE", 0)
+		case inRange && want.IsInt64():
+			if err != nil || got[0].(int64) != want.Int64() {
+				fault("Form.Int64 is %v, %v, expected %s", got[0], err, exact)
+			}
+		default:
+			refusedAs("Form.Int64", err, KindLimit, "RANGE", -1)
+		}
+	}
+	if got := call(number.Form.BigInt, f); got != nil {
+		err := errOf(got[1])
+		switch kind {
+		case number.KindFloat:
+			refusedAs("Form.BigInt", err, KindSyntax, "DECIMAL", decimalAt)
+		case number.KindNaN, number.KindInfinity:
+			refusedAs("Form.BigInt", err, KindSyntax, "SPECIAL_VALUE", 0)
+		default:
+			if b, _ := got[0].(*big.Int); err != nil || b == nil || b.String() != exact {
+				fault("Form.BigInt is %v, %v, expected %s", got[0], err, exact)
+			}
+		}
+	}
+	// Float64 is the nearest float64, an infinity past the greatest.
+	if got := call(number.Form.Float64, f); got != nil {
+		v, err := got[0].(float64), errOf(got[1])
+		var want float64
+		switch kind {
+		case number.KindNaN:
+			want = math.NaN()
+		case number.KindInfinity:
+			want = math.Inf(1)
+			if sign == "-" {
+				want = math.Inf(-1)
+			}
+		default:
+			want, _ = strconv.ParseFloat(exact, 64)
+			if want == 0 && sign == "-" {
+				want = math.Copysign(0, -1)
+			}
+		}
+		if err != nil || (math.IsNaN(want) != math.IsNaN(v)) || (!math.IsNaN(want) && math.Float64bits(v) != math.Float64bits(want)) {
+			fault("Form.Float64 is %v, %v, expected %v", v, err, want)
+		}
+	}
+	// Decimal is the exact value, as DecimalFormat reads it.
+	got := call(number.Form.Decimal, f)
+	if got == nil {
+		return faults
+	}
+	err := errOf(got[1])
+	if kind == number.KindNaN || kind == number.KindInfinity {
+		refusedAs("Form.Decimal", err, KindSyntax, "SPECIAL_VALUE", 0)
+		return faults
+	}
+	if err != nil {
+		// A text whose leading digit is past decimal128's exponents is refused for the limit.
+		refusedAs("Form.Decimal", err, KindLimit, "EXPONENT", -1)
+		return faults
+	}
+	d := got[0].(number.Decimal)
+	unscaled, scale := exact, int64(0)
+	if kind == number.KindFloat {
+		unscaled, _ = acc["unscaled"].(string)
+		scale, _ = acc["scale"].(int64)
+	}
+	u := call(number.Decimal.Unscaled, d)
+	e := call(number.Decimal.Exponent, d)
+	if u != nil && e != nil {
+		ub := u[0].(*big.Int)
+		zero := ub.Sign() == 0 && unscaled == "0" || unscaled == "-0"
+		if ub.String() != strings.TrimPrefix(unscaled, "-0") && !zero && ub.String() != unscaled {
+			fault("Decimal.Unscaled is %v, expected %s", ub, unscaled)
+		}
+		// A zero of a power of ten above 0 is read at 0, and one past the clamp at the clamp.
+		if int64(e[0].(int32)) != -scale && !(zero && (-scale < -6176 || -scale > 0)) {
+			fault("Decimal.Exponent is %v, expected %d", e[0], -scale)
+		}
+		if s := call(number.Decimal.Sign, d); s != nil && s[0].(int) != ub.Sign() {
+			fault("Decimal.Sign is %v, expected %d", s[0], ub.Sign())
+		}
+	}
+	s := str(number.Decimal.String, d)
+	if cmp := call(number.Decimal.Cmp, d, d); cmp != nil && cmp[0].(int) != 0 {
+		fault("Decimal.Cmp of the decimal with itself is %v, expected 0", cmp[0])
+	}
+	for _, w := range []struct {
+		marshal, unmarshal any
+	}{{number.Decimal.MarshalText, (*number.Decimal).UnmarshalText}, {number.Decimal.MarshalJSON, (*number.Decimal).UnmarshalJSON}} {
+		mt := call(w.marshal, d)
+		if mt == nil {
+			continue
+		}
+		if string(mt[0].([]byte)) != s || errOf(mt[1]) != nil {
+			fault("%s wrote %q, expected Decimal.String's %q", qualifiedName(w.marshal), mt[0], s)
+		}
+		var back number.Decimal
+		ut := call(w.unmarshal, &back, mt[0].([]byte))
+		if ut == nil {
+			continue
+		}
+		if err := errOf(ut[0]); err != nil {
+			if utf8.RuneCountInString(s) <= 1024 {
+				fault("%s refused %q: %v", qualifiedName(w.unmarshal), s, err)
+			}
+			continue
+		}
+		if back.Exponent() != d.Exponent() || back.Unscaled().Cmp(d.Unscaled()) != 0 {
+			fault("%s read back another decimal, %v", qualifiedName(w.unmarshal), back)
+		}
+	}
+	return faults
 }
 
 // numFirstTwo is the first two code points of a case's input, which a refusal holds nothing of.
@@ -1292,15 +1620,24 @@ func numFormatAdapter(kind string) *FormatAdapter {
 		if kind == "decimal-text" {
 			fa.Value = numValueOf(kind)
 		}
+		if kind == "number" {
+			fa.More, fa.MoreRequired = numValueMore(kind), numValueAsked(kind)
+		}
 	case "rational":
 		fa.ValueRead = "Parse"
-		fa.More, fa.MoreRequired = numGrammarForm(kind), numGrammarAsked(kind)
+		fa.Reads = append(fa.Reads, numGrammarRead(kind))
+		fa.More, fa.MoreRequired = numValueMore(kind), numValueAsked(kind)
+		fa.Declines = map[string]Decline{"Append": {Why: "terms not in their lowest, which a *big.Rat cannot hold as given; AppendTerms writes them",
+			Of: func(_, held any) bool { _, lowest := numLowest(nil, held); return !lowest }}}
 	case "complex":
 		fa.ValueRead = "ParseComplexValue"
 		fa.AcceptedValue = func(a any) (any, error) { return numValueOf("complex")(numPartsOf(a, "")) }
-		fa.More, fa.MoreRequired = numGrammarForm(kind), numGrammarAsked(kind)
+		fa.Reads = append(fa.Reads, numGrammarRead(kind))
+		fa.More, fa.MoreRequired = numValueMore(kind), numValueAsked(kind)
 	case "binary32":
 		fa.ValueRead = "ParseFloat32"
+		fa.Declines = map[string]Decline{"Append": {Why: "a NaN, whose payload the conversion to a float64 changes",
+			Of: func(_, held any) bool { f, ok := held.(float32); return ok && f != f }}}
 	case "hex-float", "hex-float32":
 		fa.Unwritten = func(*Case) string {
 			return "the hub asks no write of a hexadecimal float (The formats), and the library has none"
@@ -1374,6 +1711,7 @@ func portAdapter() *Adapter {
 		Script: "../scripts/fetch-references.sh", Source: "..",
 		Formats: formats,
 		Counts:  numberCounts,
+		Members: numTypeMembers(),
 		SetAside: map[string]string{
 			"NewDecimal":           "a maker of a value, which the adapter's Value asks of a case's fields",
 			"NewDecimalFromBigInt": "the same",
@@ -1434,53 +1772,104 @@ var numberCounts = Counts{
 	Run:     30610,
 	Skipped: map[string]int{"exponent_past_int32": 14, capLone: 7},
 	Asked: map[string]int{
-		"Append(into a full slice)":                              9110,
-		"Append(into a full slice) again":                        2211,
-		"Append(into room)":                                      9110,
-		"Append(into room) again":                                2211,
-		"AppendFloat32(into a full slice)":                       1875,
-		"AppendFloat32(into a full slice) again":                 429,
-		"AppendFloat32(into room)":                               1875,
-		"AppendFloat32(into room) again":                         429,
-		"AppendInt64(into a full slice)":                         1666,
-		"AppendInt64(into a full slice) again":                   603,
-		"AppendInt64(into room)":                                 1666,
-		"AppendInt64(into room) again":                           603,
-		"AppendParts(into a full slice)":                         1634,
-		"AppendParts(into room)":                                 1634,
-		"AppendString(into a full slice)":                        24957,
-		"AppendString(into room)":                                24957,
-		"AppendTerms(into a full slice)":                         80,
-		"AppendTerms(into room)":                                 80,
-		"AppendUint64(into a full slice)":                        642,
-		"AppendUint64(into a full slice) again":                  165,
-		"AppendUint64(into room)":                                642,
-		"AppendUint64(into room) again":                          165,
-		"FormatFloat64":                                          3,
-		"Grammar.ParseComplex":                                   1796,
-		"Grammar.ParseRational":                                  1335,
-		"NewComplexFormat":                                       10,
-		"NewComplexFormat with the reader's read refusal alone":  10,
-		"NewComplexFormat with the reader's refusals":            10,
-		"NewComplexFormat with the reader's write refusal alone": 10,
-		"NewDecimalFormat":                                       71,
-		"NewDecimalFormat with the reader's read refusal alone":  71,
-		"NewDecimalFormat with the reader's refusals":            71,
-		"NewDecimalFormat with the reader's write refusal alone": 71,
-		"NewDecimalWriter":                                       10,
-		"NewFloatFormat":                                         513,
-		"NewFloatFormat with the reader's read refusal alone":    513,
-		"NewFloatFormat with the reader's refusals":              513,
-		"NewFloatFormat with the reader's write refusal alone":   513,
-		"NewGrammar":       3171,
-		"NewIntegerFormat": 172,
-		"NewIntegerFormat with the reader's read refusal alone":  172,
-		"NewIntegerFormat with the reader's refusals":            172,
-		"NewIntegerFormat with the reader's write refusal alone": 172,
-		"NewRationalFormat": 10,
-		"NewRationalFormat with the reader's read refusal alone":  10,
-		"NewRationalFormat with the reader's refusals":            10,
-		"NewRationalFormat with the reader's write refusal alone": 10,
+		"ValidRange(among characters past U+FFFF)":                   26439,
+		"ValidHexFloatRange(among characters past U+FFFF)":           8360,
+		"TryParseUint64Range(among characters past U+FFFF)":          1127,
+		"TryParseStringRange(among characters past U+FFFF)":          26439,
+		"TryParseRationalValueRange(among characters past U+FFFF)":   4243,
+		"TryParseRange(among characters past U+FFFF)":                20705,
+		"TryParseInt64Range(among characters past U+FFFF)":           4704,
+		"TryParseHexFloatRange(among characters past U+FFFF)":        8360,
+		"TryParseHexFloat32Range(among characters past U+FFFF)":      3984,
+		"TryParseFloat32Range(among characters past U+FFFF)":         3477,
+		"TryParseComplexValueRange(among characters past U+FFFF)":    5734,
+		"RationalForm.String":                                        221,
+		"RationalForm.Sign":                                          221,
+		"RationalForm.Rat":                                           221,
+		"RationalForm.Numerator":                                     221,
+		"RationalForm.Denominator":                                   221,
+		"ParseUint64Range(among characters past U+FFFF)":             1127,
+		"ParseStringRange(among characters past U+FFFF)":             26439,
+		"ParseRationalValueRange(among characters past U+FFFF)":      4243,
+		"ParseRational(a string)":                                    4243,
+		"ParseRange(among characters past U+FFFF)":                   20705,
+		"ParseInt64Range(among characters past U+FFFF)":              4704,
+		"ParseHexFloatRange(among characters past U+FFFF)":           8360,
+		"ParseHexFloat32Range(among characters past U+FFFF)":         3984,
+		"ParseFloat32Range(among characters past U+FFFF)":            3477,
+		"ParseComplexValueRange(among characters past U+FFFF)":       5734,
+		"ParseComplex(a string)":                                     5734,
+		"Form.String":                                                2421,
+		"Form.Sign":                                                  2421,
+		"Form.Radix":                                                 2421,
+		"Form.Kind":                                                  2421,
+		"Form.Int64":                                                 2421,
+		"Form.Fraction":                                              2421,
+		"Form.Float64":                                               2421,
+		"Form.ExponentSign":                                          2421,
+		"Form.Exponent":                                              2421,
+		"Form.Digits":                                                2421,
+		"Form.Decimal":                                               2421,
+		"Form.BigInt":                                                2421,
+		"Decimal.Unscaled":                                           2275,
+		"Decimal.UnmarshalText":                                      2275,
+		"Decimal.UnmarshalJSON":                                      2275,
+		"Decimal.String":                                             2275,
+		"Decimal.Sign":                                               2275,
+		"Decimal.MarshalText":                                        2275,
+		"Decimal.MarshalJSON":                                        2275,
+		"Decimal.Exponent":                                           2275,
+		"Decimal.Cmp":                                                2275,
+		"ComplexForm.String":                                         492,
+		"ComplexForm.RealSign":                                       492,
+		"ComplexForm.Real":                                           492,
+		"ComplexForm.ImaginarySign":                                  492,
+		"ComplexForm.Imaginary":                                      492,
+		"Append(into a full slice)":                                  9110,
+		"Append(into a full slice) again":                            2211,
+		"Append(into room)":                                          9110,
+		"Append(into room) again":                                    2211,
+		"AppendFloat32(into a full slice)":                           1875,
+		"AppendFloat32(into a full slice) again":                     429,
+		"AppendFloat32(into room)":                                   1875,
+		"AppendFloat32(into room) again":                             429,
+		"AppendInt64(into a full slice)":                             1666,
+		"AppendInt64(into a full slice) again":                       603,
+		"AppendInt64(into room)":                                     1666,
+		"AppendInt64(into room) again":                               603,
+		"AppendParts(into a full slice)":                             1634,
+		"AppendParts(into room)":                                     1634,
+		"AppendString(into a full slice)":                            24957,
+		"AppendString(into room)":                                    24957,
+		"AppendTerms(into a full slice)":                             80,
+		"AppendTerms(into room)":                                     80,
+		"AppendUint64(into a full slice)":                            642,
+		"AppendUint64(into a full slice) again":                      165,
+		"AppendUint64(into room)":                                    642,
+		"AppendUint64(into room) again":                              165,
+		"FormatFloat64":                                              3,
+		"NewComplexFormat":                                           10,
+		"NewComplexFormat with the reader's read refusal alone":      10,
+		"NewComplexFormat with the reader's refusals":                10,
+		"NewComplexFormat with the reader's write refusal alone":     10,
+		"NewDecimalFormat":                                           71,
+		"NewDecimalFormat with the reader's read refusal alone":      71,
+		"NewDecimalFormat with the reader's refusals":                71,
+		"NewDecimalFormat with the reader's write refusal alone":     71,
+		"NewDecimalWriter":                                           10,
+		"NewFloatFormat":                                             513,
+		"NewFloatFormat with the reader's read refusal alone":        513,
+		"NewFloatFormat with the reader's refusals":                  513,
+		"NewFloatFormat with the reader's write refusal alone":       513,
+		"NewGrammar":                                                 40,
+		"NewIntegerFormat":                                           172,
+		"NewIntegerFormat with the reader's read refusal alone":      172,
+		"NewIntegerFormat with the reader's refusals":                172,
+		"NewIntegerFormat with the reader's write refusal alone":     172,
+		"NewRationalFormat":                                          10,
+		"NewRationalFormat with the reader's read refusal alone":     10,
+		"NewRationalFormat with the reader's refusals":               10,
+		"NewRationalFormat with the reader's write refusal alone":    10,
 		"Parse(a string)":                                            29857,
 		"ParseBytes(among octets of no UTF-8)":                       20705,
 		"ParseBytes(among what it reads)":                            20705,
@@ -1654,33 +2043,33 @@ var numberCounts = Counts{
 		"WritableTerms":                                              80,
 		"WritableUint64":                                             642,
 		"WritableUint64 again":                                       165,
-		"by NewComplexFormat":                                        78593,
+		"by NewComplexFormat":                                        89369,
 		"by NewComplexFormat with the reader's read refusal alone":   6753,
-		"by NewComplexFormat with the reader's refusals":             78593,
-		"by NewComplexFormat with the reader's write refusal alone":  71840,
-		"by NewDecimalFormat":                                        59144,
+		"by NewComplexFormat with the reader's refusals":             89369,
+		"by NewComplexFormat with the reader's write refusal alone":  82616,
+		"by NewDecimalFormat":                                        65739,
 		"by NewDecimalFormat with the reader's read refusal alone":   6384,
-		"by NewDecimalFormat with the reader's refusals":             59144,
-		"by NewDecimalFormat with the reader's write refusal alone":  52760,
+		"by NewDecimalFormat with the reader's refusals":             65739,
+		"by NewDecimalFormat with the reader's write refusal alone":  59355,
 		"by NewDecimalWriter":                                        2580,
-		"by NewFloatFormat":                                          223366,
+		"by NewFloatFormat":                                          249432,
 		"by NewFloatFormat with the reader's read refusal alone":     14838,
-		"by NewFloatFormat with the reader's refusals":               223366,
-		"by NewFloatFormat with the reader's write refusal alone":    208528,
+		"by NewFloatFormat with the reader's refusals":               249432,
+		"by NewFloatFormat with the reader's write refusal alone":    234594,
 		"by NewGrammar":                                              30768,
-		"by NewIntegerFormat":                                        92848,
+		"by NewIntegerFormat":                                        103302,
 		"by NewIntegerFormat with the reader's read refusal alone":   9216,
-		"by NewIntegerFormat with the reader's refusals":             92848,
-		"by NewIntegerFormat with the reader's write refusal alone":  83632,
-		"by NewRationalFormat":                                       78666,
+		"by NewIntegerFormat with the reader's refusals":             103302,
+		"by NewIntegerFormat with the reader's write refusal alone":  94086,
+		"by NewRationalFormat":                                       89346,
 		"by NewRationalFormat with the reader's read refusal alone":  3906,
-		"by NewRationalFormat with the reader's refusals":            78666,
-		"by NewRationalFormat with the reader's write refusal alone": 74760,
-		"by StandardComplex":                                         14926,
-		"by StandardDecimal":                                         13279,
-		"by StandardFloat":                                           16215,
-		"by StandardInteger":                                         10073,
-		"by StandardRational":                                        13952,
+		"by NewRationalFormat with the reader's refusals":            89346,
+		"by NewRationalFormat with the reader's write refusal alone": 85440,
+		"by StandardComplex":                                         17002,
+		"by StandardDecimal":                                         14784,
+		"by StandardFloat":                                           18144,
+		"by StandardInteger":                                         11268,
+		"by StandardRational":                                        15856,
 		"by the package":                                             3,
 		"held by no write again: the hub asks no write of a hexadecimal float (The formats), and the library has none": 218,
 		"read again":               1467,

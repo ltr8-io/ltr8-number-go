@@ -5,6 +5,8 @@ package hubsuite_test
 
 import (
 	"fmt"
+	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -261,6 +263,38 @@ func (h *Hub) exportFaults(l *Line) []string {
 			}
 		}
 	}
+	// A write that is a method expression is asked by its type's name too.
+	for _, fa := range a.Formats {
+		for _, w := range fa.Writes {
+			if w.Func != nil && asked[w.Name] {
+				asked[qualifiedName(w.Func)] = true
+			}
+		}
+	}
+	// The exported methods of each type of the library a call answered, but a format's, which its
+	// Unasked holds: as Type.Method.
+	formats := map[reflect.Type]bool{}
+	for _, fa := range a.Formats {
+		if t := reflect.TypeOf(fa.Factory); t != nil && t.Kind() == reflect.Func && t.NumOut() > 0 {
+			formats[t.Out(0)] = true
+		}
+	}
+	for t := range h.tally.answered {
+		if formats[t] || formats[reflect.PointerTo(t)] {
+			continue
+		}
+		base := t
+		for base.Kind() == reflect.Pointer {
+			base = base.Elem()
+		}
+		set := t
+		if t.Kind() != reflect.Pointer {
+			set = reflect.PointerTo(t)
+		}
+		for i := range set.NumMethod() {
+			names[base.Name()+"."+set.Method(i).Name] = true
+		}
+	}
 	var faults []string
 	for _, n := range sortedKeys(names) {
 		if _, set := a.SetAside[n]; !asked[n] && !set {
@@ -340,6 +374,9 @@ func (h *Hub) notes(l *Line) []string {
 		} else {
 			claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: the parts of the input a refusal must not hold whatever their length are the adapter's, %s, which the reader cannot judge", name, funcName(fa.HiddenParts)))
 		}
+		if len(fa.Writes) > 0 {
+			claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: a write's refusal is held to no run of three code points of the text it writes, or would, which the reader spells, but to the text whole; a run of a string of the value is held where it moves the refusal's words", name))
+		}
 		for _, w := range fa.Writes {
 			if w.Func != nil {
 				claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: the write %s is a function, which takes no destination: dst's octets kept, dst given back as it was on a refusal, and nothing written past its length are not asked of it", name, w.Name))
@@ -347,7 +384,8 @@ func (h *Hub) notes(l *Line) []string {
 		}
 	}
 	for _, name := range sortedKeys(h.tally.declined) {
-		claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: %d values declined by the adapter", name, h.tally.declined[name]))
+		format, write, _ := strings.Cut(name, ": ")
+		claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: %d values declined by the adapter, for %s", name, h.tally.declined[name], h.adapter.Formats[format].Declines[write].Why))
 	}
 	for _, where := range sortedKeys(h.tally.deep) {
 		claimed = append(claimed, fmt.Sprintf("NOT HELD: what %s holds lies deeper than %d steps, and was not read, %d times", where, walkDepth, h.tally.deep[where]))
@@ -378,10 +416,29 @@ func (h *Hub) notes(l *Line) []string {
 	for _, name := range sortedKeys(a.Declared) {
 		out = append(out, fmt.Sprintf("declared %s: %s", name, a.Declared[name]))
 	}
+	for _, t := range slices.SortedFunc(maps.Keys(a.Members), func(x, y reflect.Type) int { return strings.Compare(x.String(), y.String()) }) {
+		serves := map[string][]string{}
+		for m, formats := range a.Members[t] {
+			key := strings.Join(formats, ", ")
+			serves[key] = append(serves[key], m)
+		}
+		for _, formats := range sortedKeys(serves) {
+			slices.Sort(serves[formats])
+			out = append(out, fmt.Sprintf("%s: %s asked of %s alone, and set aside of its other formats", t, strings.Join(serves[formats], ", "), formats))
+		}
+	}
 	for _, name := range sortedKeys(a.Formats) {
 		fa := a.Formats[name]
+		for _, option := range sortedKeys(fa.Listing.InForce) {
+			out = append(out, fmt.Sprintf("NOT HELD: %s: %s is in force where a case does not set it, by the adapter's rule: %s", name, option, fa.Listing.InForce[option]))
+		}
+		// The methods set aside, one line for each reason.
+		why := map[string][]string{}
 		for _, m := range sortedKeys(fa.Unasked) {
-			out = append(out, fmt.Sprintf("%s: %s is not asked: %s", name, m, fa.Unasked[m]))
+			why[fa.Unasked[m]] = append(why[fa.Unasked[m]], m)
+		}
+		for _, reason := range sortedKeys(why) {
+			out = append(out, fmt.Sprintf("%s: %s not asked: %s", name, strings.Join(why[reason], ", "), reason))
 		}
 		if fa.Refusals[0] == nil {
 			out = append(out, name+": takes no caller's refusal")

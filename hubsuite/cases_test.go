@@ -772,7 +772,8 @@ var (
 // noIndexCell says whether a cell of the index column of a table of reasons says the reason names
 // no position.
 func noIndexCell(cell string) bool {
-	return strings.HasPrefix(cell, "none") || strings.HasPrefix(cell, "no index") || strings.HasPrefix(cell, "no position")
+	return strings.HasPrefix(cell, "none") || strings.HasPrefix(cell, "absent") || strings.HasPrefix(cell, "no index") ||
+		strings.HasPrefix(cell, "no position")
 }
 
 func figureOf(cell string) (int64, bool) {
@@ -1748,7 +1749,8 @@ func (h *Hub) readRefusal(f *format, n node, c *Case, subject string) (map[strin
 		}
 		_, set := c.Options[constraint]
 		_, option := listing.Options[constraint]
-		inForce := set || slices.Contains(listing.Defaults, constraint) || !option
+		_, byRule := listing.InForce[constraint]
+		inForce := set || slices.Contains(listing.Defaults, constraint) || byRule || !option
 		if !inForce && constraint == "max_length" && h.readme != nil {
 			_, inForce = h.readme.lengthBound(f.name, c.Options, constraint)
 		}
@@ -1826,7 +1828,8 @@ func (h *Hub) readRefusal(f *format, n node, c *Case, subject string) (map[strin
 }
 
 // knownCapability says whether a capability is one the reader marks or the adapter declares or
-// marks: of the contract, a writer's reason of a format, or the adapter's own.
+// marks: of the contract, a writer's reason of a format, by the README or the adapter's listing,
+// or the adapter's own.
 func (h *Hub) knownCapability(name string) bool {
 	if slices.Contains([]string{capOctets, capLone, capWriteOptions, capWriteReasons, capCount}, name) {
 		return true
@@ -1837,8 +1840,10 @@ func (h *Hub) knownCapability(name string) bool {
 	if _, ok := h.adapter.Declared[name]; ok {
 		return true
 	}
+	// A writer's reason is known by the README's table and by the adapter's listing, so that a row
+	// dropped from the table is one fault and leaves the capability known.
 	for _, f := range h.formats {
-		if slices.Contains(f.writerReasons, name) {
+		if slices.Contains(f.writerReasons, name) || slices.Contains(f.listing.WriterReasons, name) {
 			return true
 		}
 	}
@@ -2049,7 +2054,9 @@ func (h *Hub) suiteFaults() []string {
 		switch {
 		case slices.ContainsFunc(cells, noIndexCell) && indexed:
 			faults = append(faults, fmt.Sprintf("%s: the README's table gives the reason %s no index, and the case states one", c.ID, reason))
-		case !slices.ContainsFunc(cells, func(s string) bool { return strings.Contains(s, "none") }) && !indexed:
+		case !slices.ContainsFunc(cells, func(s string) bool {
+			return strings.Contains(s, "none") || strings.Contains(s, "absent") || noIndexCell(s)
+		}) && !indexed:
 			faults = append(faults, fmt.Sprintf("%s: the README's table gives the reason %s an index, %s, and the case states none", c.ID, reason, cells[0]))
 		}
 	}

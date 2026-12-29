@@ -57,6 +57,9 @@ type Listing struct {
 	Value Shape
 	// The options that hold a default where a case does not set them.
 	Defaults []string
+	// The options in force by a rule where a case does not set them, as a boolean constraint of
+	// some forms, each with its rule: a refusal for one is in force, and holds no figure.
+	InForce map[string]string
 	// Whether an accepted case holds written; whether a case may hold a value; whether the
 	// format reads no text at all.
 	Writes, WritesValue, NoText bool
@@ -127,6 +130,10 @@ type Read struct {
 	Answer func(v any, calls *Calls) (any, error)
 	// What a case's accepted asks of Answer, given the case's text.
 	Expected func(accepted any, text string) any
+	// Of a read that is a method of another type of the library, given in Func as a method
+	// expression (Grammar.ParseRational): its receiver, made of the case's format, which Func is
+	// called with in the format's place.
+	Receiver func(format any) any
 }
 
 // A Write is one write of a format, by the name of its method, and its check; or a function of
@@ -139,9 +146,10 @@ type Write struct {
 	Args  func(fields, held any) ([]any, bool)
 	Check string
 	// The function in place of a method of the format, called with the format first where the
-	// format has a factory, then Args, and no destination. Its first result is the text written,
-	// a string or a []byte, and its last an error. It takes no check; the holds of a destination
-	// are listed under NOT HELD by name.
+	// format has a factory and the function's first parameter takes it, then Args, and no
+	// destination: a function of the value alone is called with Args alone. Its first result is
+	// the text written, a string or a []byte, and its last an error. It takes no check; the holds
+	// of a destination are listed under NOT HELD by name.
 	Func any
 }
 
@@ -251,6 +259,18 @@ type FormatAdapter struct {
 	Unwritten func(c *Case) string
 	// The exported methods of the format no question asks, each with why.
 	Unasked map[string]string
+	// Of each write whose Args declines a value, by its name, the one cause it declines for: a
+	// fraction a count of seconds cannot hold, a NaN's payload a conversion changes. A value Args
+	// declines that is not of the cause is a fault, and so is one of the cause it writes; the
+	// notes list each cause with its count.
+	Declines map[string]Decline
+}
+
+// A Decline is the cause a write declines a value for: in words, and as a test of the value as a
+// case states it and as the port holds it.
+type Decline struct {
+	Why string
+	Of  func(fields, held any) bool
 }
 
 // An Aside is the class of the strings of a value written that are no text of a caller.
@@ -309,6 +329,10 @@ type Adapter struct {
 	// Of each type of the library's refusal, the types of its refusals it may hold inside it, which
 	// errors.Unwrap gives; each is held as the refusal is. Any other error inside one is a fault.
 	Wraps map[reflect.Type][]reflect.Type
+	// Of a type of format that serves several of the hub's formats, each exported method it has by
+	// the formats it serves: one is asked of those formats alone, and is set aside of the others
+	// by this, with no Unasked of it. A method of no format is in each format's Unasked.
+	Members map[reflect.Type]map[string][]string
 }
 
 // variable is the environment's name of a checkout of the hub to read in place of the fetch's.
@@ -547,6 +571,12 @@ type Hub struct {
 	params map[reflect.Type]map[string][]string
 	// How the checkout was held to the pin (checkoutFaults), a note of the run.
 	pinHeld string
+	// Why the figure of an option was not found, by the last figureOf, for the expected refusal.
+	figureNote string
+	// Whether a run of a case's text moves its refusal's words, judged and moved (runMoves).
+	moved map[string][2]bool
+	// Whether a refusal's words are found of another case's text without a run (wordsElsewhere).
+	elsewhere map[string]bool
 }
 
 func (h *Hub) cases() []*Case {
@@ -634,14 +664,16 @@ func openHub(a *Adapter, root string) *Hub {
 func (h *Hub) checkoutFaults() []string {
 	var faults []string
 	root, pinned := h.root, h.adapter.Pin
+	_, noGit := os.Stat(filepath.Join(root, ".git"))
+	// A clone of the hub, which the environment may name, has no PIN, and is held by git alone.
 	pin, err := os.ReadFile(filepath.Join(root, "PIN"))
 	switch {
-	case err != nil:
-		return []string{fmt.Sprintf("the checkout at %s states no commit in PIN: fetch the suite", root)}
-	case strings.TrimSpace(string(pin)) != pinned:
+	case err != nil && noGit != nil:
+		return []string{fmt.Sprintf("the checkout at %s states no commit in PIN and is no git checkout: fetch the suite", root)}
+	case err == nil && strings.TrimSpace(string(pin)) != pinned:
 		faults = append(faults, fmt.Sprintf("the checkout is at %s, not %s", strings.TrimSpace(string(pin)), pinned))
 	}
-	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+	if noGit != nil {
 		h.pinHeld = "NOT HELD: the checkout is no git checkout, and its PIN alone is held to the pin"
 		return faults
 	}
@@ -766,7 +798,24 @@ func (h *Hub) adapterFaults() []string {
 				need(fa.WriteText.Check)
 			}
 		}
+		members := h.adapter.Members[t]
+		for _, m := range sortedKeys(members) {
+			for _, f := range members[m] {
+				if g, ok := h.adapter.Formats[f]; !ok || g.Factory == nil || reflect.TypeOf(g.Factory).Out(0) != t {
+					faults = append(faults, fmt.Sprintf("the adapter's Members of %s state %s of %s, which is no format of that type", t, m, f))
+				}
+			}
+		}
 		for _, m := range sortedKeys(methods) {
+			if serves, ok := members[m]; ok && !slices.Contains(serves, name) {
+				if used[m] {
+					faults = append(faults, fmt.Sprintf("the format %s asks %s, which the adapter's Members state of %v alone", name, m, serves))
+				}
+				if _, ok := fa.Unasked[m]; ok {
+					faults = append(faults, fmt.Sprintf("the adapter sets aside %s.%s, which its Members state of %v", name, m, serves))
+				}
+				continue
+			}
 			if !used[m] {
 				if _, ok := fa.Unasked[m]; !ok {
 					faults = append(faults, fmt.Sprintf("the format %s has the method %s, which no question asks and the adapter does not set aside", name, m))
