@@ -1687,6 +1687,8 @@ func numFormatAdapter(kind string) *FormatAdapter {
 		fa.ValueRead = "ParseFloat32"
 		fa.Declines = map[string]Decline{"Append": {Why: "a NaN, whose payload the conversion to a float64 changes",
 			Of: func(_, held any) bool { f, ok := held.(float32); return ok && f != f }}}
+	case "binary64-text":
+		fa.UnderNoOption = map[string]string{"FormatFloat64": "a function of the value alone, which writes every float64, the special values among them, of no format's options"}
 	case "hex-float", "hex-float32":
 		fa.Unwritten = func(*Case) string {
 			return "the hub asks no write of a hexadecimal float (The formats), and the library has none"

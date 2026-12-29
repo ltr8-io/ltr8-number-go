@@ -843,6 +843,7 @@ var madePlants = []struct{ hold, bug, words string }{
 	{"nothing of the input", "leak-ints", "count-reads.octets.1: NewCountFormat.ParseBytes(whole)'s refusal the error.held holds a run of the input's octets as integers"},
 	{"nothing of the input", "leak-map-value", "the error.held[value] holds the whole text"},
 	{"nothing of the input", "write-leak", "Append(into room)'s refusal Error() holds the text the write would write"},
+	{"a write under no option", "text-wrong-41", `count-options.max.2: NewCountFormat.CountText is stated under no option, and answered "14" a case of options, where the standard format's Append answered`},
 	{"nothing of the input", "write-leak-octets", "count-writes.w.3: NewCountFormat.Append(into room)'s refusal the error.held holds octets of the input"},
 	{"nothing of the input", "leak-value", "Append(into room)'s refusal Error() holds a string of the value"},
 	{"nothing of the input", "write-str-leak", "AppendString(into room)'s refusal Error() holds the whole text"},

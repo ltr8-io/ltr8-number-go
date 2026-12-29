@@ -2523,6 +2523,10 @@ func (h *Hub) judgeWrites(fa *FormatAdapter, c *Case, writers []asked, fields, h
 					tallied := w.Name + suffix
 					h.tally.note("by " + a.name)
 					o := h.callEntry(formatOf(w.Func, a.f), w.Func, w.Name, args, tallied)
+					if formatOf(w.Func, a.f) == nil && fa.UnderNoOption[w.Name] != "" && len(c.Options) > 0 {
+						h.valueAloneHeld(fa, c, w, a.name+"."+tallied, o, fields, held, out)
+						continue
+					}
 					if h.underNoOption(fa, c, w.Name, a.name+"."+tallied, o, func(std any) outcome {
 						return h.callEntry(formatOf(w.Func, std), w.Func, w.Name, args, tallied)
 					}, out) {
@@ -2584,6 +2588,77 @@ func (h *Hub) underNoOption(fa *FormatAdapter, c *Case, entry, name string, o ou
 	}
 	h.tally.underNoOption[c.Format+": "+entry]++
 	return true
+}
+
+// valueAloneHeld holds a write under no option that is a function of the value alone, of a case
+// that sets options, to what is not itself: the standard format's own write of the same value, by
+// the adapter's first write that is a method, and the standard format's read of the text written
+// back to the case's value. Where neither can be asked, it is counted under NOT HELD.
+func (h *Hub) valueAloneHeld(fa *FormatAdapter, c *Case, w Write, name string, o outcome, fields, held any, out *[]string) {
+	h.tally.underNoOption[c.Format+": "+w.Name]++
+	std, err := h.make(fa, nil, false)
+	if err != nil {
+		*out = append(*out, fmt.Sprintf("%s: the standard format is refused: %v", name, err))
+		return
+	}
+	on, planted := h.tally.on, h.plant.answer
+	h.tally.on, h.plant.answer = false, nil
+	defer func() { h.tally.on, h.plant.answer = on, planted }()
+	text, refused := writtenText(o)
+	judged := false
+	for _, m := range fa.Writes {
+		if m.Func != nil {
+			continue
+		}
+		h.tally.on = false
+		args, ok := m.Args(fields, held)
+		if !ok {
+			continue
+		}
+		dst := destination(dstRoom)
+		other := h.callEntry(std, nil, m.Name, append([]any{dst}, args...), m.Name)
+		if b, ok := other.first().([]byte); ok && len(b) >= len(dst) {
+			other.results[0] = b[len(dst):]
+		}
+		if t, r := writtenText(other); t != text || r != refused {
+			*out = append(*out, fmt.Sprintf("%s is stated under no option, and %s a case of options, where the standard format's %s %s", name, described(o), m.Name, described(other)))
+		}
+		judged = true
+		break
+	}
+	if !refused {
+		for _, r := range fa.Reads {
+			if r.Kind != Raising || !r.hasForm(FormString) {
+				continue
+			}
+			back := h.readText(r, given{kind: formString, from: -1, to: -1}, asked{name: fa.StandardName, f: std}, c, text)
+			h.tally.on = false // readText turns the tally on again as it ends
+			if back.failed() || back.err() != nil {
+				*out = append(*out, fmt.Sprintf("%s is stated under no option, and wrote %s of a case of options, which the standard format's %s %s", name, strconv.Quote(text), r.Name, described(*back)))
+			} else if got, err := h.answerOf(fa, r, back.first(), &Calls{}); err != nil || !sameJSON(got, fields) {
+				*out = append(*out, fmt.Sprintf("%s is stated under no option, and wrote %s of a case of options, which the standard format's %s reads as another value", name, strconv.Quote(text), r.Name))
+			}
+			judged = true
+			break
+		}
+	}
+	if !judged {
+		h.tally.unjudged(fmt.Sprintf("%s: {n} writes by %s of a case of options, under no option, held to no write and no read of the standard format", c.Format, w.Name))
+	}
+}
+
+// writtenText is the text a write answered, and whether it refused.
+func writtenText(o outcome) (string, bool) {
+	if o.failed() || o.err() != nil {
+		return "", true
+	}
+	switch v := o.first().(type) {
+	case string:
+		return v, false
+	case []byte:
+		return string(v), false
+	}
+	return fmt.Sprint(o.first()), false
 }
 
 // formatOf is the format a write that is a function is called with first: f, where the function's

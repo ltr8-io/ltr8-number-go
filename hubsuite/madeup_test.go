@@ -717,6 +717,9 @@ func CountText(n int64) (string, error) {
 	if madeBug("text-by-options") {
 		return "", nil
 	}
+	if madeBug("text-wrong-41") && n == 41 {
+		return "14", nil
+	}
 	b, err := StandardCount.AppendInt(nil, n)
 	return string(b), err
 }

@@ -610,6 +610,10 @@ go test -run '^$' -fuzz FuzzRead -fuzztime 30s -fuzzminimizetime 10x .
 GOARCH=386 go test ./...         # where an int has 32 bits; it runs on x86 alone
 ```
 
+`go test ./...` asks every case of the hub's suite at the commit the script pins, through the
+reader of version 3 of the case format in `hubsuite/`. Its tests of the reader run the hub's own
+tool on `python3`, of 3.13 or later.
+
 ## Issues and contributions
 
 Every port of the project answers the same questions, and the ports agree on `MAJOR.MINOR`, and the
