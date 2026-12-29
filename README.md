@@ -230,10 +230,11 @@ fmt.Println()
 
 ### A float
 
-`FloatFormat` reads to a `float64`, by `Parse`, and to a `float32`, by `ParseFloat32`. Each rounds
-once from the exact value, ties to even: `ParseFloat32` reads `16777217` as 16777216. Under
-`WidthBinary32`, `Parse` answers the `float32` as a `float64`. Under `WidthBinary64`,
-`ParseFloat32` refuses a value that no `float32` holds as `LimitWidth`.
+`FloatFormat` reads to a `float64`, by `Parse`, and to a `float32`, by `ParseFloat32`. A format of
+`WidthBinary32` rounds once from the exact value to a `float32`, ties to even, so that it reads
+`16777217` as 16777216, and its `Parse` answers the `float32` as a `float64`. A format of
+`WidthBinary64` rounds to a `float64`, and its `ParseFloat32` refuses a value that no `float32`
+holds as `LimitWidth`: `16777217` and `0.1` are refused, and `0.5` is read.
 
 **A format reads an infinity only where it reads `.inf`.** With `AllowSpecialValues` set, `1e999`
 is `+Inf` to a `float64`, as `1e40` is to a `float32`, unless `RefuseOverflow` is set too. Without
