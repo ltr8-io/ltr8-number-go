@@ -901,7 +901,7 @@ func TestReadsOfBytesAllocateNothing(t *testing.T) {
 	boundedInteger := must(number.NewIntegerFormat(number.IntegerOptions{Min: &least, AllowIntegralDecimals: true}))
 	boundedFloat := must(number.NewFloatFormat(number.FloatOptions{Min: &least}))
 	single := must(number.NewFloatFormat(number.FloatOptions{Width: number.WidthBinary32}))
-	hex := must(number.NewFloatFormat(number.FloatOptions{HexFloat: true}))
+	hex := must(number.NewFloatFormat(number.FloatOptions{AllowHexFloats: true}))
 	for name, read := range map[string]func(){
 		"Scan":  func() { must(number.Grammar{}.ScanBytes(document[1:])) },
 		"Parse": func() { must(number.Grammar{}.Parse(text[1:14])) },

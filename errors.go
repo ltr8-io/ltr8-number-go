@@ -189,8 +189,6 @@ const (
 	TextReasonWidth TextReason = "WIDTH"
 	// TextReasonNil: a write was given a nil pointer, which is no value.
 	TextReasonNil TextReason = "NIL"
-	// TextReasonDenominator: a [RationalFormat] was given a denominator that is not above zero.
-	TextReasonDenominator TextReason = "DENOMINATOR"
 )
 
 // A TextError is the refusal of a write of a value that the format cannot spell. It is no
@@ -205,8 +203,6 @@ func (e *TextError) Error() string {
 		return "number: no float32 holds the value, and the format is of binary32"
 	case TextReasonNil:
 		return "number: a nil is no value to write"
-	case TextReasonDenominator:
-		return "number: the denominator is not above zero"
 	}
 	return fmt.Sprintf("number: the value cannot be written, %s", e.Reason)
 }

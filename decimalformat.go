@@ -19,6 +19,10 @@ type DecimalOptions struct {
 	MaxDecimalIntegerDigits *int64
 	MaxFractionDigits       *int64
 
+	// Size is taken and judged where the format is made, as [IntegerOptions] has it, and a read and
+	// a write are as with none: the size of an integer judges an integer alone.
+	Size *IntegerSize
+
 	Min          *Decimal // The least value.
 	ExclusiveMin *Decimal // What every value is above. It is not set with Min.
 	Max          *Decimal // The greatest value.
@@ -49,6 +53,7 @@ type DecimalFormat struct {
 	_ [0]func() // A format is compared by its identity.
 	textFormat
 	boundFormat
+	size  *sizeRange
 	read  DecimalReadRefusal
 	write DecimalWriteRefusal
 }
@@ -76,9 +81,16 @@ func NewDecimalFormat(options DecimalOptions) (*DecimalFormat, error) {
 	if err := b.coherent(); err != nil {
 		return nil, err
 	}
+	size, err := takeSize(options.Size, b, 0)
+	if err != nil {
+		return nil, err
+	}
 	return &DecimalFormat{textFormat: textFormat{r: r, made: true}, boundFormat: boundFormat{b},
-		read: options.ReadRefusal, write: options.WriteRefusal}, nil
+		size: size, read: options.ReadRefusal, write: options.WriteRefusal}, nil
 }
+
+// Size answers the size, and false where none is set.
+func (f *DecimalFormat) Size() (IntegerSize, bool) { f.check(); return f.size.answer() }
 
 func (f *DecimalFormat) check() {
 	if f == nil || !f.made {
@@ -108,7 +120,7 @@ func readDecimal[T text](f *DecimalFormat, text T, from, to int, build bool) (De
 	}
 	if f.b.set() {
 		if flt := f.b.judge(s.cmp, func(step Decimal) bool {
-			return s.decimal().isMultipleOf(step)
+			return s.isMultipleOf(step)
 		}); flt.kind != noFault {
 			return Decimal{}, flt
 		}

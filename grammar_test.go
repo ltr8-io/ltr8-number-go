@@ -46,11 +46,18 @@ type parserOptions struct {
 // A testParser asks the formats of one grammar's options and one set of a value's options: an
 // IntegerFormat, a DecimalFormat, and a FloatFormat of each width, of a number and of a hexadecimal
 // float. A FloatFormat that the options make none of answers the error that refused it.
+//
+// The reads of a hexadecimal float are the hub's hex-float: a format of AllowHexFloats, of no
+// special value and no based integer, asked a text that opens with "0x" after its sign. A text that
+// does not is refused at its opening, as the production refuses it, and a special value whole for
+// what it is, SPECIAL_VALUE under the grammar's AllowSpecialValues.
 type testParser struct {
 	integer  *number.IntegerFormat
 	decimal  *number.DecimalFormat
 	floats   [4]*number.FloatFormat
 	floatErr [4]error
+	plus     bool
+	special  bool
 }
 
 var standardParser = must(newParser(grammar{}, parserOptions{}))
@@ -103,17 +110,20 @@ func newParser(g grammar, o parserOptions) (testParser, error) {
 		}
 		p.floats[i], p.floatErr[i] = number.NewFloatFormat(number.FloatOptions{
 			AllowPlusSign: t.AllowPlusSign, AllowLeadingPoint: t.AllowLeadingPoint,
-			AllowSeparators: t.AllowSeparators, AllowRadixPrefixes: t.AllowRadixPrefixes,
-			AllowSpecialValues: t.AllowSpecialValues, AllowLeadingZeros: t.AllowLeadingZeros,
-			RefuseExponent: t.RefuseExponent, MinLength: figureOf(t.MinLength),
+			AllowSeparators:    t.AllowSeparators,
+			AllowRadixPrefixes: t.AllowRadixPrefixes && i < 2,
+			AllowSpecialValues: t.AllowSpecialValues && i < 2,
+			AllowLeadingZeros:  t.AllowLeadingZeros,
+			RefuseExponent:     t.RefuseExponent, MinLength: figureOf(t.MinLength),
 			MaxLength: figureOf(t.MaxLength), MaxIntegerDigits: figureOf(t.MaxIntegerDigits),
 			MaxDecimalIntegerDigits: figureOf(t.MaxDecimalIntegerDigits),
 			MaxFractionDigits:       figureOf(t.MaxFractionDigits),
-			Width:                   width, HexFloat: i >= 2, RefuseOverflow: o.RefuseOverflow,
+			Width:                   width, AllowHexFloats: i >= 2, RefuseOverflow: o.RefuseOverflow,
 			Min: o.Min, ExclusiveMin: o.ExclusiveMin, Max: o.Max, ExclusiveMax: o.ExclusiveMax,
 			MultipleOf: o.MultipleOf,
 		})
 	}
+	p.plus, p.special = t.AllowPlusSign, t.AllowSpecialValues
 	return p, nil
 }
 
@@ -125,7 +135,41 @@ func (p testParser) float(i int, text string) (float64, error) {
 	if p.floatErr[i] != nil {
 		return 0, p.floatErr[i]
 	}
-	return p.floats[i].Parse(text)
+	v, err := p.floats[i].Parse(text)
+	if i < 2 {
+		return v, err
+	}
+	at := 0
+	if strings.HasPrefix(text, "-") || strings.HasPrefix(text, "+") {
+		at = 1
+	}
+	if strings.HasPrefix(text[at:], "0x") {
+		return v, err
+	}
+	var length *number.ConstraintError
+	if errors.As(err, &length) && (length.Constraint == number.ConstraintMinLength ||
+		length.Constraint == number.ConstraintMaxLength) {
+		return 0, err
+	}
+	var syntax *number.SyntaxError
+	if errors.As(err, &syntax) && (syntax.Reason == number.ReasonNaN ||
+		syntax.Reason == number.ReasonInfinity) && syntax.Index == 0 {
+		if p.special {
+			return 0, &number.SyntaxError{Reason: number.ReasonSpecialValue}
+		}
+		return 0, err
+	}
+	at = 0
+	if strings.HasPrefix(text, "-") || p.plus && strings.HasPrefix(text, "+") {
+		at = 1
+	}
+	if at < len(text) && text[at] == '0' {
+		at++
+	}
+	if at == len(text) {
+		return 0, &number.SyntaxError{Reason: number.ReasonEnd, Index: at}
+	}
+	return 0, &number.SyntaxError{Reason: number.ReasonCharacter, Index: at}
 }
 
 func (p testParser) ParseFloat64(text string) (float64, error)  { return p.float(0, text) }

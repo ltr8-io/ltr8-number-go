@@ -279,8 +279,9 @@ func specialScan[T text](r *rules, text T, from, to int) Kind {
 	return ""
 }
 
-// The parts of a number that a text is whole, or why it is none. A special value the rules leave
-// out is refused for what it is, and a hexadecimal float holds none.
+// The parts of a number that a text is whole, or of a hexadecimal float where hexFloat is set, or
+// why it is none. A special value the rules leave out is refused for what it is; it opens with no
+// "0x", so no text read as a hexadecimal float is one.
 func readNumber[T text](r *rules, text T, from, to int, hexFloat bool) (parts, fault) {
 	if flt := judgeLength(r, text[from:to]); flt.kind != 0 {
 		return parts{}, flt
@@ -296,11 +297,10 @@ func readNumber[T text](r *rules, text T, from, to int, hexFloat bool) (parts, f
 	if ok && s.pos == to {
 		return p, fault{}
 	}
-	if (hexFloat || !r.special) && specialWhole(r, text, from, to) != "" {
-		if hexFloat && r.special {
-			return parts{}, syntaxFault(ReasonSpecialValue, from)
+	if !r.special {
+		if kind := specialWhole(r, text, from, to); kind != "" {
+			return parts{}, syntaxFault(specialReason(kind), from)
 		}
-		return parts{}, syntaxFault(specialReason(specialWhole(r, text, from, to)), from)
 	}
 	reason, index := s.stop()
 	return parts{}, syntaxFault(reason, index)

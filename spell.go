@@ -37,9 +37,18 @@ func decimalLength(d Decimal, plain bool) int64 {
 		if n > 1 {
 			length++
 		}
-		length += 2 + int64(len(strconv.FormatInt(abs(adjusted), 10)))
+		length += 2 + decimalDigits(abs(adjusted))
 	}
 	return length
+}
+
+// The digits of a number that is not negative, written in decimal. It makes nothing.
+func decimalDigits(x int64) int64 {
+	n := int64(1)
+	for ; x >= 10; x /= 10 {
+		n++
+	}
+	return n
 }
 
 // appendDecimal spells a decimal as the General Decimal Arithmetic's scientific string, with a
@@ -91,9 +100,8 @@ func appendDecimal(dst []byte, d Decimal, plain bool) []byte {
 
 // appendFloat spells a float as ECMAScript's Number::toString does, of the fewest digits that read
 // back to the same float of the width, with a negative zero kept as "-0", NaN as ".nan", and the
-// infinities as ".inf" and "-.inf". With plain set it writes no exponent at all. Of a hexadecimal
-// float it writes C's hexadecimal constant, as strconv does.
-func appendFloat(dst []byte, v float64, bitSize int, plain, hex bool) []byte {
+// infinities as ".inf" and "-.inf". With plain set it writes no exponent at all.
+func appendFloat(dst []byte, v float64, bitSize int, plain bool) []byte {
 	switch {
 	case math.IsNaN(v):
 		return append(dst, ".nan"...)
@@ -101,8 +109,6 @@ func appendFloat(dst []byte, v float64, bitSize int, plain, hex bool) []byte {
 		return append(dst, ".inf"...)
 	case math.IsInf(v, -1):
 		return append(dst, "-.inf"...)
-	case hex:
-		return strconv.AppendFloat(dst, v, 'x', -1, bitSize)
 	case v == 0 && math.Signbit(v):
 		return append(dst, '-', '0')
 	case v == 0:

@@ -6,8 +6,9 @@ port; its patch is this port's own.
 ## Unreleased
 
 The parser becomes five formats, which read and write a number under one set of options each, for
-ltr8-io/ltr8-io-standards#99, as the Java port's formats do. Against 1.0.0 it removes released names
-and moves released answers where the hub's rules move them; each is listed here.
+ltr8-io/ltr8-io-standards#99, as the hub's `docs/surface.md` describes them. Against 1.0.0 it
+removes released names and moves released answers where the hub's rules move them; each is listed
+here.
 
 What a caller of 1.0.0 loses:
 
@@ -32,8 +33,11 @@ What it gains:
 - The options of a value: `Min`, `ExclusiveMin`, `Max`, `ExclusiveMax` and `MultipleOf` of the
   integer, the decimal and the float; `AllowIntegralDecimals` and `Size`, an `*IntegerSize` of
   `Bits`, 1 to `MaxSizeBits`, 3,401, and `Signed`, of the integer; `Width`, `WidthBinary64` or
-  `WidthBinary32`, `HexFloat` and `RefuseOverflow` of the float. A size is judged before the bounds,
-  and refused as `ConstraintSize`.
+  `WidthBinary32`, `AllowHexFloats` and `RefuseOverflow` of the float. A size is judged before the
+  bounds, and refused as `ConstraintSize`. The decimal and the float take a `Size` too, judged
+  where the format is made, and read and write as with none. `AllowHexFloats` reads a hexadecimal
+  float beside a number, a text that opens with `0x` after its sign; every float format writes a
+  number.
 - The reads, each of a `string`, a range of one and a range of a `[]byte`: `Parse` and its
   `ParseRange` and `ParseBytes`, to `*big.Int`, `Decimal`, `float64` and `*big.Rat`;
   `ParseInt64` and `ParseUint64` of the integer, and `ParseFloat32` of the float; a `TryParse` of
@@ -56,15 +60,18 @@ What it gains:
 - `DecimalWriter`, made by `NewDecimalWriter` from `DecimalWriterOptions`: `MaxFractionDigits`,
   `MinFractionDigits` and `MaxIntegerDigits`, each an `*int64`, and `Rounding`, `RoundHalfEven` or
   `RoundHalfAwayFromZero`. It writes a decimal's text out whole, rounded once, and refuses one past
-  `MaxIntegerDigits` as `ConstraintMaxIntegerDigits`.
+  `MaxIntegerDigits` as `ConstraintMaxIntegerDigits`, and a text longer than 2^29 - 24 code points,
+  before any of it is built, as `ConstraintMaxLength` of the text's length and that figure.
 - `IntegerReadRefusal` and `IntegerWriteRefusal`, and their like of each format: interfaces whose
   methods make the error a refused read or write returns, each handed the format. A read's method is
   handed the very string read and its range, or the octets to the range's end as a string; a
   write's, the text it spelt and never the value. A nil one is the library's errors. A method that
   answers a nil error panics.
 - `ReasonNaN` and `ReasonInfinity`; `ConstraintSize` and `ConstraintMaxIntegerDigits`;
-  `LimitWidth`; and `TextError`, of a `TextReason`, `WIDTH`, `NIL` or `DENOMINATOR`, of a value that
-  no text writes: a float that the width does not hold, a nil, and a denominator not above zero.
+  `LimitWidth`; and `TextError`, of a `TextReason`, `WIDTH` or `NIL`, of a value that no text
+  writes: a float that the width does not hold, and a nil. `AppendTerms` refuses terms whose
+  denominator is not above zero as the read of their text refuses it, `6/0` and `6/-4`
+  `CHARACTER` at 2.
 - `ConstraintError.Count`, the text's length in code points, beside its `Bound`, of a read or of
   the text a write would have written, and -1 on every other constraint. `ConstraintError.Digits`,
   whether the bound counted the digits of a value written out; `ConstraintError.Signed`, of a size.
@@ -74,8 +81,8 @@ What it must change:
 - Each removed read becomes a read of a format: `ParseInt64` of an `IntegerFormat`, `ParseBigInt`
   its `Parse`, `ParseDecimal` a `DecimalFormat`'s `Parse`, `ParseFloat64` and `ParseFloat32` a
   `FloatFormat`'s `Parse` and `ParseFloat32` under `WidthBinary64` and `WidthBinary32`, and
-  `ParseHexFloat` and `ParseHexFloat32` the same under `HexFloat`. The grammar's options are the
-  format's own, and a format is made where a parser was.
+  `ParseHexFloat` and `ParseHexFloat32` the same under `AllowHexFloats`, which reads a number too.
+  The grammar's options are the format's own, and a format is made where a parser was.
 - `ConstraintError.Bound` is an `int64`, and was an `int`. A caller that builds one sets `Count`.
 - A read of `string(b)` makes the string on the heap, where 1.0.0 made none for a short number,
   since a format's read hands its text to a caller's refusal. A caller who holds octets calls
@@ -84,18 +91,26 @@ What it must change:
 Answers that move, each by a rule of the hub:
 
 - A special value whole that the switches leave out is refused `NAN` or `INFINITY` at its start,
-  and was `CHARACTER` or `END` further in: `.nan`, `-.inf`. `ParseRational`, `ParseComplex` and a
-  hexadecimal float refuse it the same without `AllowSpecialValues`, and `SPECIAL_VALUE` with it.
+  and was `CHARACTER` or `END` further in: `.nan`, `-.inf`. `ParseRational` and `ParseComplex`
+  refuse it the same without `AllowSpecialValues`, and `SPECIAL_VALUE` with it. A float format of
+  `AllowHexFloats` refuses it the same without the switch, and reads it with it, as every float
+  format does; 1.0.0's `ParseHexFloat` refused it `SPECIAL_VALUE` with the switch.
+- A float format of `AllowHexFloats` reads a number beside a hexadecimal float, which 1.0.0's
+  `ParseHexFloat` refused at the sign's end or the `0` after it: `1.5` is read, and was
+  `CHARACTER` at 0.
 - `ParseComplex` reads a real number alone, with no imaginary part, and refused it at its end.
 - `FormatFloat64` writes the positive infinity `.inf`, and wrote `+.inf`.
 - A float format without `AllowSpecialValues` refuses a finite text that rounds to an infinity as
-  `RefuseOverflow`, since it reads no infinity, and a hexadecimal float always does. 1.0.0 read
-  `1e999` as `+Inf` unless `RefuseOverflow` was set. The overflow is judged before a bound.
+  `RefuseOverflow`, since it reads no infinity, a hexadecimal float as a number. 1.0.0 read `1e999`
+  and `0x1p1024` as `+Inf` unless `RefuseOverflow` was set. The overflow is judged before a bound.
 - A NaN read under a bound or a step is refused `NAN` at its start, and was refused by the bound.
 - A float's bounds are rounded once to the width when the format is made, and judge the float
   read; the step judges the exact value. 1.0.0 judged the exact value against the exact bound, so
   `0.30000000000000000001` was refused under a `Max` of 0.3 and is read now. A bound that rounds to
   an infinity, or bounds with no float between them, are refused when the format is made.
+- On 386, a based integer past 53 bits read to a `float32` is rounded once from its exact value,
+  ties to even, and was rounded twice, through a `float64`: `0x8000008000000001` under
+  `AllowRadixPrefixes` is 2^63 + 2^40, and was 2^63. Every other platform rounded it once.
 
 ## 1.0.0 - 2026-12-17
 

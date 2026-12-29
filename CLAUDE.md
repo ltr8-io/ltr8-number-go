@@ -128,8 +128,10 @@ this port is ready itself.
 Each is easy to break silently; the test that holds it is named.
 
 - **Every case of the hub's suite runs and passes** (`TestHub`), but the seven of a lone surrogate,
-  the fourteen of `exponent_past_int32`, the eight of a grammar's digit bound or length of 0, and
-  the 272 that give a size to a format that reads no integer. The port declares that it lacks
+  the fourteen of `exponent_past_int32`, and the eight of a grammar's digit bound or length of 0.
+  `hex-float` and `hex-float32` are asked of a format of `AllowHexFloats`, which reads a number too:
+  a case whose text opens with no `0x` after its sign is held to its opening, and to the read of
+  the same format without the switch (`askHex`, `hub_test.go`). The port declares that it lacks
   `lone_surrogates`: its text is bytes, and a lone surrogate has none. The three that look like one
   are no UTF-8, and are refused as any such are (`TestBytesThatAreNoUTF8`). The counts are asserted,
   so a change of the pin changes them. `suite_test.go` reads a hub's suite and knows nothing of
@@ -182,14 +184,22 @@ Each is easy to break silently; the test that holds it is named.
   `math.NaN` is not. An overflow is judged before `strconv` is asked, since its error is made on the
   heap (`TestAnOverflowIsJudgedAsStrconvJudgesIt`).
 - **A float format reads an infinity only where it reads `.inf`**, and otherwise refuses one as
-  `RefuseOverflow` (`TestHub`, `TestFloatsAgainstTheStandardLibrary`). A form has no options, so its
-  `Float64` never does, and no case of the hub asks that (`TestAFormPastTheGreatestFloat`).
+  `RefuseOverflow`, a hexadecimal float as a number (`TestHub`,
+  `TestFloatsAgainstTheStandardLibrary`, `TestAHexadecimalFloatIsReadBesideANumber`). Every float
+  format writes a number, whatever its switches, so that its read reads it back. A form has no
+  options, so its `Float64` never does, and no case of the hub asks that
+  (`TestAFormPastTheGreatestFloat`).
 - **A `Decimal` never changes, and no `*big.Int` is shared** with a caller, in or out
   (`TestNothingIsShared`, `TestNothingOfTheCallersIsKept`).
 - **What a format writes it reads back, and it refuses what its read would refuse of that text**
   (`TestHub`). A refused write answers `dst` as given, and writes nothing past its length
   (`TestARefusedWriteLeavesDstAsItIs`). A check answers as its write does
-  (`TestTheChecksAnswerAsTheReadsAndWrites`).
+  (`TestTheChecksAnswerAsTheReadsAndWrites`). Terms whose denominator is not above zero are refused
+  as the read of their text refuses them (`TestWhatAWriteIsHandedIsNotTrusted`).
+- **A size of a decimal and of a float is judged where the format is made, and read as with none**,
+  a float's bounds as they round (`TestADecimalAndAFloatTakeASize`, `TestHub`).
+- **A `DecimalWriter` refuses a text past 2^29 - 24 code points before building it**, as
+  `ConstraintMaxLength` (`TestADecimalWriterRefusesATextPastItsLimit`).
 - **A `Decimal` is written to a JSON number of the same digits and power of ten**, which reads back
   to them where it is within a read's limits, 1,024 code points and decimal128's exponents
   (`TestDecimalJSON`, `TestDecimalsAgainstMathBig`). One past them is written and not read back
@@ -206,7 +216,10 @@ Each is easy to break silently; the test that holds it is named.
 - **No two reads or writes of a format share a shape for one type** (`TestNoTwoReadsShareAShape`),
   so a caller binds by signature (`tie/tie_test.go`).
 - **What allocates is the README's table** (`TestWhatAllocates`, `TestReadsOfBytesAllocateNothing`):
-  `Valid`, a refused `TryParse` and the checks make nothing, and a refused `Parse` its error.
+  `Valid`, a refused `TryParse` and the checks make nothing of a value of 64 bits, and a refused
+  `Parse` its error. A step of 19 digits or fewer is judged in 64 bits, as `math/big` would judge it
+  (`TestAStepIsJudgedIn64BitsAsThroughMathBig`); a value past them that a size, a bound or a step
+  judges is built, and a rational's term past 64 bits is counted by its text.
 - **No error and no value holds the text**, so an error is safe to log and a value keeps no
   document alive (`TestAValueKeepsNoText`).
 - **The zero value of each type is of use**, or refuses as the empty text does, but a format's,

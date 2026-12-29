@@ -82,7 +82,6 @@ var wantUnasked = map[string]int{
 	"lone_surrogates":                          7,
 	"exponent_past_int32":                      14,
 	"a grammar's 0, which is a figure not set": 8,
-	"a size of a format that reads no integer": 272,
 }
 
 // A pad of characters beyond ASCII, of one to four octets, that a range is read from within.
@@ -126,6 +125,8 @@ func TestHub(t *testing.T) {
 	ran := len(cases) - sum(unasked)
 	t.Logf("%d cases ran, %d passed, %d failed, and %d were not asked: %v", ran, ran-failed, failed,
 		sum(unasked), unasked)
+	t.Logf("of the cases that ran, these of hex-float and hex-float32 open with no \"0x\" after the "+
+		"sign, and are held to their opening (askHex): %v", hexOpening)
 }
 
 func sum(m map[string]int) (n int) {
@@ -137,12 +138,9 @@ func sum(m map[string]int) (n int) {
 
 // unaskedBecause names why the runner does not ask a case, and is "" of a case it asks.
 func unaskedBecause(c suiteCase) string {
-	_, sized := c.options["size"]
 	switch {
 	case c.loneSurrogate:
 		return "lone_surrogates"
-	case sized && !slices.Contains([]string{"int64", "uint64", "integer"}, c.format):
-		return "a size of a format that reads no integer"
 	case c.format == "decimal-text" && strings.Contains(string(c.value), `"2147483648"`):
 		return "exponent_past_int32"
 	}
@@ -206,6 +204,12 @@ func ask(c suiteCase) error {
 	if err != nil {
 		return fmt.Errorf("the options are refused: %w", err)
 	}
+	if isHex(c.format) {
+		var done bool
+		if c, done, err = askHex(c, f); done {
+			return err
+		}
+	}
 	answers := f.read(c.text)
 	if len(c.options) == 0 {
 		standard, _ := build(suiteCase{format: c.format})
@@ -221,6 +225,85 @@ func ask(c suiteCase) error {
 		}
 	}
 	return nil
+}
+
+func isHex(format string) bool { return strings.HasPrefix(format, "hex-float") }
+
+// hexOpening counts the cases of hex-float and hex-float32, by format, whose text opens with no
+// "0x" after its sign, which a format of AllowHexFloats reads as a number.
+var hexOpening = map[string]int{}
+
+// askHex asks a case of hex-float or hex-float32 of a format of AllowHexFloats, which takes a
+// hexadecimal float beside a number as the Java's FloatFormat does: the hub's docs/surface.md, A
+// finite text that rounds to an infinity. The production hex-float holds no special value and no
+// based integer, and the format is built with neither. Three kinds of text are asked of it as they
+// are:
+//
+//   - a text that opens with "0x" after its sign, which the format reads as a hexadecimal float,
+//     and refuses as one, so that its answer is the case's;
+//   - a text refused for its length, which is judged first;
+//   - a special value whole, which the format refuses as NAN or INFINITY at 0, and which the case
+//     names SPECIAL_VALUE where it sets allow_special_values: that switch changes only the name.
+//
+// Any other text the production refuses at its opening, the sign's end or the "0" after it, and the
+// format reads it as a number. Of such a case askHex holds the case's refusal to that opening, and
+// the format's answer to that of the same format without AllowHexFloats; no read of the port gives
+// the production's refusal of it.
+func askHex(c suiteCase, f *built) (suiteCase, bool, error) {
+	text := c.text
+	i := 0
+	if strings.HasPrefix(text, "-") || strings.HasPrefix(text, "+") {
+		i = 1
+	}
+	if strings.HasPrefix(text[i:], "0x") || c.accepted != nil || c.constraint != "" {
+		return c, false, nil
+	}
+	if c.reason == "SPECIAL_VALUE" || c.reason == "NAN" || c.reason == "INFINITY" {
+		if c.reason == "SPECIAL_VALUE" {
+			c.reason = "INFINITY"
+			if strings.Contains(strings.ToLower(text), "nan") {
+				c.reason = "NAN"
+			}
+		}
+		return c, false, nil
+	}
+	hexOpening[c.format]++
+	plus := string(c.options["allow_plus_sign"]) == "true"
+	at := 0
+	if strings.HasPrefix(text, "-") || plus && strings.HasPrefix(text, "+") {
+		at = 1
+	}
+	if at < len(text) && text[at] == '0' {
+		at++
+	}
+	reason := "CHARACTER"
+	if at == len(text) {
+		reason = "END"
+	}
+	if c.reason != reason || c.index != at {
+		return c, true, fmt.Errorf("the case is refused %s at %d, and its opening %s at %d", c.reason,
+			c.index, reason, at)
+	}
+	number := c
+	number.format = strings.Replace(c.format, "hex-float", "binary", 1)
+	if number.format == "binary" {
+		number.format = "binary64"
+	}
+	number.options = maps.Clone(c.options)
+	delete(number.options, "allow_special_values")
+	delete(number.options, "allow_radix_prefixes")
+	plain, err := build(number)
+	if err != nil {
+		return c, true, fmt.Errorf("the options make no format without AllowHexFloats: %w", err)
+	}
+	got, want := f.float.ParseString, plain.float.ParseString
+	gotText, gotErr := got(text)
+	wantText, wantErr := want(text)
+	if gotText != wantText || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
+		return c, true, fmt.Errorf("read %q, %v; without AllowHexFloats %q, %v", gotText, gotErr,
+			wantText, wantErr)
+	}
+	return c, true, nil
 }
 
 func judge(c suiteCase, a answer) error {
@@ -348,8 +431,8 @@ func build(c suiteCase) (*built, error) {
 			RefuseExponent: o.text.RefuseExponent, MinLength: o.text.MinLength,
 			MaxLength: o.text.MaxLength, MaxIntegerDigits: o.text.MaxIntegerDigits,
 			MaxDecimalIntegerDigits: o.text.MaxDecimalIntegerDigits,
-			MaxFractionDigits:       o.text.MaxFractionDigits,
-			Min:                     o.min, ExclusiveMin: o.exclusiveMin, Max: o.max, ExclusiveMax: o.exclusiveMax,
+			MaxFractionDigits:       o.text.MaxFractionDigits, Size: o.size,
+			Min: o.min, ExclusiveMin: o.exclusiveMin, Max: o.max, ExclusiveMax: o.exclusiveMax,
 			MultipleOf: o.multipleOf,
 		})
 	case "binary64", "binary32", "hex-float", "hex-float32":
@@ -357,17 +440,22 @@ func build(c suiteCase) (*built, error) {
 		if strings.HasSuffix(c.format, "32") {
 			width = number.WidthBinary32
 		}
+		// hex-float and hex-float32 are a format of AllowHexFloats that reads no special value and
+		// no based integer: their production holds neither (askHex).
+		hex := isHex(c.format)
 		b.float, err = number.NewFloatFormat(number.FloatOptions{
 			AllowPlusSign: o.text.AllowPlusSign, AllowLeadingPoint: o.text.AllowLeadingPoint,
-			AllowSeparators: o.text.AllowSeparators, AllowRadixPrefixes: o.text.AllowRadixPrefixes,
-			AllowSpecialValues: o.text.AllowSpecialValues, AllowLeadingZeros: o.text.AllowLeadingZeros,
-			RefuseExponent: o.text.RefuseExponent, MinLength: o.text.MinLength,
+			AllowSeparators:    o.text.AllowSeparators,
+			AllowRadixPrefixes: o.text.AllowRadixPrefixes && !hex,
+			AllowSpecialValues: o.text.AllowSpecialValues && !hex,
+			AllowLeadingZeros:  o.text.AllowLeadingZeros,
+			RefuseExponent:     o.text.RefuseExponent, MinLength: o.text.MinLength,
 			MaxLength: o.text.MaxLength, MaxIntegerDigits: o.text.MaxIntegerDigits,
 			MaxDecimalIntegerDigits: o.text.MaxDecimalIntegerDigits,
 			MaxFractionDigits:       o.text.MaxFractionDigits,
-			Width:                   width, HexFloat: strings.HasPrefix(c.format, "hex"),
-			RefuseOverflow: o.overflow,
-			Min:            o.min, ExclusiveMin: o.exclusiveMin, Max: o.max, ExclusiveMax: o.exclusiveMax,
+			Width:                   width, AllowHexFloats: hex,
+			RefuseOverflow: o.overflow, Size: o.size,
+			Min: o.min, ExclusiveMin: o.exclusiveMin, Max: o.max, ExclusiveMax: o.exclusiveMax,
 			MultipleOf: o.multipleOf,
 		})
 	}

@@ -163,21 +163,24 @@ func tryRationalValue[T text, V any](f *RationalFormat, text T, from, to int, fn
 	return fn(t.numerator.bigInt(), t.denominator.bigInt()), true
 }
 
-// The length of a fraction's text, and why it cannot be written, where it cannot.
+// The length of a fraction's text, and why it cannot be written, where it cannot. The text is
+// judged as its read would judge it: its length, and then a denominator that is not above zero,
+// which the read of "6/0" and of "6/-4" refuses CHARACTER at the denominator's first character.
 func (f *RationalFormat) judgeWrite(numerator, denominator *big.Int) (int64, fault) {
 	f.check()
-	switch {
-	case numerator == nil || denominator == nil:
+	if numerator == nil || denominator == nil {
 		return 0, fault{kind: unwritableKind, text: TextReasonNil}
-	case denominator.Sign() <= 0:
-		return 0, fault{kind: unwritableKind, text: TextReasonDenominator}
 	}
-	length := digitCount(numerator) + 1 + digitCount(denominator)
+	before := digitCount(numerator)
+	length := before + 1 + digitCount(denominator)
 	switch {
 	case length < f.r.minLength:
 		return length, lengthFault(ConstraintMinLength, f.r.minLength)
 	case length > f.r.maxLength:
 		return length, lengthFault(ConstraintMaxLength, f.r.maxLength)
+	case denominator.Sign() <= 0:
+		// The text is ASCII, so its octets are its code points.
+		return length, syntaxFault(ReasonCharacter, int(before)+1)
 	}
 	return length, fault{}
 }
@@ -194,20 +197,28 @@ func digitCount(x *big.Int) int64 {
 func (f *RationalFormat) appendTerms(dst []byte, numerator, denominator *big.Int) ([]byte, error) {
 	length, flt := f.judgeWrite(numerator, denominator)
 	if flt.kind != noFault {
-		return dst, f.refuseWrite(flt, length)
+		return dst, f.refuseWrite(flt, length, func() string {
+			return numerator.String() + "/" + denominator.String()
+		})
 	}
 	dst = numerator.Append(dst, 10)
 	dst = append(dst, '/')
 	return denominator.Append(dst, 10), nil
 }
 
-func (f *RationalFormat) refuseWrite(flt fault, count int64) error {
+// refuseWrite makes the refusal of a write, of its count in code points and of the text it would
+// have written, which is spelt only where a caller's refusal is handed it.
+func (f *RationalFormat) refuseWrite(flt fault, count int64, spelt func() string) error {
 	if f.write == nil {
 		return flt.errCounted(count)
 	}
-	if flt.kind == lengthKind {
+	switch flt.kind {
+	case lengthKind:
 		return answered(f.write.Length(f, flt.constraint, count, flt.bound), "RationalWriteRefusal",
 			"Length")
+	case syntaxKind:
+		return answered(f.write.Syntax(spelt(), f, flt.reason, flt.index), "RationalWriteRefusal",
+			"Syntax")
 	}
 	return answered(f.write.Unwritable(f, flt.text), "RationalWriteRefusal", "Unwritable")
 }
@@ -218,14 +229,14 @@ func (f *RationalFormat) refuseWrite(flt fault, count int64) error {
 func (f *RationalFormat) Append(dst []byte, value *big.Rat) ([]byte, error) {
 	f.check()
 	if value == nil {
-		return dst, f.refuseWrite(fault{kind: unwritableKind, text: TextReasonNil}, -1)
+		return dst, f.refuseWrite(fault{kind: unwritableKind, text: TextReasonNil}, -1, nil)
 	}
 	return f.appendTerms(dst, value.Num(), value.Denom())
 }
 
 // AppendTerms writes a fraction of two terms as they are given, "6/4", and refuses it as
-// [RationalFormat.Append] does. A denominator that is not above zero is refused as
-// [TextReasonDenominator].
+// [RationalFormat.Append] does. A denominator that is not above zero is refused as the read of the
+// text it would write refuses it: "6/0" and "6/-4" are [ReasonCharacter] at 2, after the length.
 func (f *RationalFormat) AppendTerms(dst []byte, numerator, denominator *big.Int) ([]byte, error) {
 	return f.appendTerms(dst, numerator, denominator)
 }

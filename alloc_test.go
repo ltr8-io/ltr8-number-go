@@ -17,6 +17,12 @@ func TestWhatAllocates(t *testing.T) {
 	floats, _ := number.NewFloatFormat(number.FloatOptions{Min: decimal(-1000), Max: decimal(1000)})
 	long := strings.Repeat("1", 200)
 	short, _ := number.NewFloatFormat(number.FloatOptions{MaxLength: figure(3)})
+	steppedDecimal, _ := number.NewDecimalFormat(number.DecimalOptions{Max: &e30, MultipleOf: &half})
+	steppedFloat, _ := number.NewFloatFormat(number.FloatOptions{Max: &e30, MultipleOf: &half})
+	boundedBig, _ := number.NewIntegerFormat(number.IntegerOptions{Max: &e30})
+	sizedBig, _ := number.NewIntegerFormat(number.IntegerOptions{Size: &number.IntegerSize{Bits: 100}})
+	writer := must(number.NewDecimalWriter(number.DecimalWriterOptions{}))
+	based := must(number.NewIntegerFormat(number.IntegerOptions{AllowRadixPrefixes: true}))
 	for _, c := range []struct {
 		name string
 		want float64
@@ -66,8 +72,34 @@ func TestWhatAllocates(t *testing.T) {
 		{"a write refused for its length through a caller's refusal", 0, func() { quietInteger.AppendInt64(buffer[:0], -12345) }},
 		{"a float's write refused", 1, func() { floats.Append(buffer[:0], 1001) }},
 		{"a float's write refused for its length", 1, func() { short.Append(buffer[:0], 1.25) }},
+		// The checks of a value of 64 bits or fewer, and of one past them that nothing judges.
+		{"Valid of an integer of 23 digits", 0, func() { number.StandardInteger.Valid(digits23) }},
+		{"Valid of an integer of 30 digits", 0, func() { number.StandardInteger.Valid(digits30) }},
+		{"Valid of a based integer of 80 bits", 0, func() { based.Valid("0x123456789abcdef01234") }},
+		{"Valid of a decimal of 23 digits", 0, func() { number.StandardDecimal.Valid(digits23) }},
+		{"Valid of a decimal under a step", 0, func() { steppedDecimal.Valid("1.5") }},
+		{"Valid of a float under a step", 0, func() { steppedFloat.Valid("1.5") }},
+		{"Writable of a decimal under a step", 0, func() { steppedDecimal.Writable(onePointFive) }},
+		{"Writable of a float under a step", 0, func() { steppedFloat.Writable(1.5) }},
+		{"Writable of a decimal of 1e200", 0, func() { number.StandardDecimal.Writable(e200) }},
+		{"Writable of a decimal of 1e9999, refused", 0, func() { number.StandardDecimal.Writable(e9999) }},
+		{"WritableParts of 1e200", 0, func() { number.StandardComplex.WritableParts(e200, e200) }},
+		{"WritableParts of 1e9999, refused", 0, func() { number.StandardComplex.WritableParts(e9999, e9999) }},
+		{"Writable of a DecimalWriter", 0, func() { writer.Writable(e9999) }},
+		{"Writable of a DecimalWriter past its limit", 0, func() { writer.Writable(pastWriter) }},
+		// What a check builds: a value past 64 bits that a size or a bound judges, a value of more
+		// than 19 digits that a step judges, and the terms of a rational past 64 bits, which are
+		// counted by their text.
+		{"Valid of an integer of 23 digits under a bound", 5, func() { boundedBig.Valid(digits23) }},
+		{"Valid of an integer of 30 digits under a bound", 5, func() { boundedBig.Valid(digits30) }},
+		{"Valid of an integer of 23 digits under a size", 5, func() { sizedBig.Valid(digits23) }},
+		{"Valid of a decimal of 23 digits under a step", 10.5, func() { steppedDecimal.Valid(digits23) }},
+		{"Valid of a float of 23 digits under a step", 10.5, func() { steppedFloat.Valid(digits23) }},
+		{"WritableTerms past 64 bits", 4, func() { number.StandardRational.WritableTerms(big100, big100) }},
 	} {
-		if got := testing.AllocsPerRun(100, c.f); got != c.want {
+		// A figure with a half is either whole figure beside it: Go 1.26 makes one fewer.
+		got := testing.AllocsPerRun(100, c.f)
+		if got != c.want && math.Abs(got-c.want) != 0.5 {
 			t.Errorf("%s: %v allocations, want %v", c.name, got, c.want)
 		}
 	}
@@ -115,5 +147,13 @@ var (
 	octetsFloat   = []byte("1.5")
 	big64         = big.NewInt(math.MinInt64)
 	aDecimal      = number.NewDecimal(-9995, -1)
+	half          = must(number.StandardDecimal.Parse("0.5"))
+	e30           = must(number.StandardDecimal.Parse("1e30"))
+	onePointFive  = number.NewDecimal(15, -1)
+	e200          = number.NewDecimal(1, 200)
+	e9999         = number.NewDecimal(1, 9999)
+	pastWriter    = number.NewDecimal(1, 1<<29-24)
+	digits23      = "12345678901234567890123"
+	digits30      = strings.Repeat("9", 30)
 	buffer        = make([]byte, 0, 64)
 )

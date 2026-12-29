@@ -14,7 +14,7 @@ import (
 // over texts at and about each width's least magnitude that rounds to an infinity.
 func TestAnOverflowIsJudgedAsStrconvJudgesIt(t *testing.T) {
 	r := rand.New(rand.NewPCG(7, 11))
-	f := mustFormat(NewFloatFormat(FloatOptions{MaxLength: figure(MaxLengthLimit), HexFloat: true}))
+	f := mustFormat(NewFloatFormat(FloatOptions{MaxLength: figure(MaxLengthLimit), AllowHexFloats: true}))
 	var texts []string
 	for _, bitSize := range []int{64, 32} {
 		edge := overflow64
@@ -88,6 +88,62 @@ func TestAnIntegerIsRoundedToAFloat32Once(t *testing.T) {
 		want, _ := new(big.Float).SetUint64(m).Float32()
 		if got := float32Of(m); got != want {
 			t.Fatalf("%#x: %v, want %v", m, got, want)
+		}
+	}
+}
+
+// A step judged in 64 bits answers as it does through math/big, of values and steps of every number
+// of digits that 64 bits hold and of exponents near and far apart.
+func TestAStepIsJudgedIn64BitsAsThroughMathBig(t *testing.T) {
+	r := rand.New(rand.NewPCG(5, 8))
+	digits := func() uint64 {
+		n := r.Uint64N(20)
+		v := r.Uint64N(pow10[n]) + 1
+		if r.IntN(4) == 0 {
+			v *= pow10[r.IntN(int(19-n)+1)] / pow10[r.IntN(1)] // Trailing zeros.
+		}
+		if r.IntN(8) == 0 {
+			v = math.MaxUint64 - r.Uint64N(3)
+		}
+		return v
+	}
+	exact := func(n uint64, e int64, step Decimal) bool {
+		value := NewDecimalFromBigInt(new(big.Int).SetUint64(n), 0)
+		value.exponent = e
+		if n == 0 {
+			value.exponent = 0
+		}
+		// The path through math/big, past the one in 64 bits.
+		digits, power := value.digits, value.exponent-step.exponent
+		if power < 0 {
+			var ok bool
+			if digits, ok = value.dividedByTen(-power); !ok {
+				return false
+			}
+			power = 0
+		}
+		modulus := integerOf(step.digits)
+		tens := new(big.Int).Exp(big.NewInt(10), big.NewInt(power), modulus)
+		rest := integerOf(digits)
+		return rest.Mod(rest.Mul(rest, tens), modulus).Sign() == 0
+	}
+	for range 200000 {
+		n, m := digits(), digits()
+		if r.IntN(10) == 0 {
+			n = 0
+		}
+		e, k := r.Int64N(60)-30, r.Int64N(60)-30
+		if r.IntN(20) == 0 {
+			e = r.Int64N(20000) - 10000
+		}
+		step := NewDecimalFromBigInt(new(big.Int).SetUint64(m), 0)
+		step.exponent = k
+		got, ok := multiple64(n, e, step)
+		if !ok && len(step.digits) > 19 {
+			continue // Through math/big.
+		}
+		if want := exact(n, e, step); !ok || got != want {
+			t.Fatalf("%d × 10^%d over %d × 10^%d: %v, %v; want %v", n, e, m, k, got, ok, want)
 		}
 	}
 }

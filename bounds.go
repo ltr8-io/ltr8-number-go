@@ -171,6 +171,52 @@ func newSizeRange(s IntegerSize) (*sizeRange, error) {
 	return r, nil
 }
 
+// takeSize judges a size where a format is made: its bits, a bound outside it, and bounds and a
+// step that with it leave no value between them, each end of the size standing for a bound not
+// given. A float's bounds are judged so as they round to its width, of bitSize bits, and every
+// other format's as they are, where bitSize is 0. It answers nil where no size is given.
+func takeSize(s *IntegerSize, b bounds, bitSize int) (*sizeRange, error) {
+	if s == nil {
+		return nil, nil
+	}
+	r, err := newSizeRange(*s)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.coherent(b, bitSize == 0); err != nil {
+		return nil, err
+	}
+	if bitSize == 0 {
+		return r, nil
+	}
+	within := b
+	end := func(x *big.Int) *bound {
+		d := NewDecimalFromBigInt(x, 0)
+		if f, _ := strconv.ParseFloat(d.String(), bitSize); math.IsInf(f, 0) {
+			return nil // Every float of the width is within this end.
+		}
+		return &bound{d, "", false}
+	}
+	if within.lower == nil {
+		within.lower = end(r.least)
+	}
+	if within.upper == nil {
+		within.upper = end(r.greatest)
+	}
+	if _, err := newFloatBounds(within, bitSize); err != nil {
+		return nil, errors.New("number: the size and the bounds leave no value between them")
+	}
+	return r, nil
+}
+
+// The size as an option answers it, and false where none is set.
+func (r *sizeRange) answer() (IntegerSize, bool) {
+	if r == nil {
+		return IntegerSize{}, false
+	}
+	return r.IntegerSize, true
+}
+
 // Whether the size holds an integer. It makes nothing.
 func (r *sizeRange) holds(x integer) bool {
 	if x.sign() < 0 {
@@ -181,13 +227,16 @@ func (r *sizeRange) holds(x integer) bool {
 
 // coherent refuses bounds outside the size's range, and bounds that with the size leave no value,
 // or no multiple of the step, between them: a size's end stands for a bound not given.
-func (r *sizeRange) coherent(b bounds) error {
+func (r *sizeRange) coherent(b bounds, exact bool) error {
 	least := &bound{NewDecimalFromBigInt(r.least, 0), "", false}
 	greatest := &bound{NewDecimalFromBigInt(r.greatest, 0), "", false}
 	for _, e := range []*bound{b.lower, b.upper} {
 		if e != nil && (e.Cmp(least.Decimal) < 0 || e.Cmp(greatest.Decimal) > 0) {
 			return fmt.Errorf("number: %s is outside the size", e.constraint)
 		}
+	}
+	if !exact {
+		return nil
 	}
 	within := bounds{lower: least, upper: greatest, step: b.step}
 	if b.lower != nil {

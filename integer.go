@@ -102,13 +102,8 @@ func NewIntegerFormat(options IntegerOptions) (*IntegerFormat, error) {
 		integral: options.AllowIntegralDecimals, ib: newIntegerBounds(b),
 		read: options.ReadRefusal, write: options.WriteRefusal, tens: map[int64]*big.Int{},
 	}
-	if options.Size != nil {
-		if f.size, err = newSizeRange(*options.Size); err != nil {
-			return nil, err
-		}
-		if err := f.size.coherent(b); err != nil {
-			return nil, err
-		}
+	if f.size, err = takeSize(options.Size, b, 0); err != nil {
+		return nil, err
 	}
 	for _, k := range []int64{r.maxLength, r.maxLength - 1, r.minLength - 1, r.minLength - 2,
 		r.maxInteger} {
@@ -129,13 +124,7 @@ func (f *IntegerFormat) check() {
 func (f *IntegerFormat) AllowIntegralDecimals() bool { f.check(); return f.integral }
 
 // Size answers the size, and false where none is set.
-func (f *IntegerFormat) Size() (IntegerSize, bool) {
-	f.check()
-	if f.size == nil {
-		return IntegerSize{}, false
-	}
-	return f.size.IntegerSize, true
-}
+func (f *IntegerFormat) Size() (IntegerSize, bool) { f.check(); return f.size.answer() }
 
 // The type a read answers, which judges its range.
 type integerType uint8
@@ -146,9 +135,15 @@ const (
 	uint64Type
 )
 
-// judgeInteger reads an integer into v, or answers why it does not.
+// judgeInteger reads an integer into v, or answers why it does not. A nil v asks for no value, and
+// where no size, bound or step judges one none is built.
 func judgeInteger[T text](f *IntegerFormat, text T, from, to int, of integerType, v *integer) fault {
 	f.check()
+	unjudged := v == nil && of == anyInteger && f.size == nil && !f.b.set()
+	var local integer
+	if v == nil {
+		v = &local
+	}
 	p, flt := readNumber(&f.r, text, from, to, false)
 	if flt.kind != noFault {
 		return flt
@@ -164,6 +159,9 @@ func judgeInteger[T text](f *IntegerFormat, text T, from, to int, of integerType
 			radix = 8
 		case 'b':
 			radix = 2
+		}
+		if unjudged {
+			return fault{}
 		}
 		setRun(v, text, p.digits, radix, negative)
 		if flt := f.judgeSize(*v); flt.kind != noFault {
@@ -208,6 +206,9 @@ func judgeInteger[T text](f *IntegerFormat, text T, from, to int, of integerType
 	case of == int64Type && count > 19 && f.size == nil, of == uint64Type && count > 20 && f.size == nil:
 		return rangeFault(negative && !s.zero(), of, from)
 	}
+	if unjudged {
+		return fault{}
+	}
 	setSignificand(v, s, negative)
 	if flt := f.judgeSize(*v); flt.kind != noFault {
 		return flt
@@ -247,8 +248,11 @@ func rangeFault(negative bool, of integerType, index int) fault {
 }
 
 func readBigInt[T text](f *IntegerFormat, text T, from, to int, build bool) (*big.Int, fault) {
+	if !build {
+		return nil, judgeInteger(f, text, from, to, anyInteger, nil)
+	}
 	var v integer
-	if flt := judgeInteger(f, text, from, to, anyInteger, &v); flt.kind != noFault || !build {
+	if flt := judgeInteger(f, text, from, to, anyInteger, &v); flt.kind != noFault {
 		return nil, flt
 	}
 	return v.bigInt(), fault{}

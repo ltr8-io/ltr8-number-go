@@ -167,6 +167,22 @@ func compare[N int | int64 | byte](a, b N) int {
 }
 
 // The decimal of the parts, which shares nothing with the text.
+// isMultipleOf is as [Decimal.isMultipleOf] is, of the value of the parts. It makes nothing where
+// the two unscaled values have 19 digits or fewer.
+func (s significand[T]) isMultipleOf(step Decimal) bool {
+	if s.count <= 19 {
+		var n uint64
+		s.each(func(c byte) bool {
+			n = n*10 + uint64(c-'0') // A zero before the first digit adds nothing.
+			return true
+		})
+		if multiple, ok := multiple64(n, s.exponent, step); ok {
+			return multiple
+		}
+	}
+	return s.decimal().isMultipleOf(step)
+}
+
 func (s significand[T]) decimal() Decimal {
 	if s.zero() {
 		// A zero keeps the places after its point, and neither a sign, nor a power of ten above 0,

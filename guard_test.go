@@ -178,9 +178,30 @@ func TestWhatAWriteIsHandedIsNotTrusted(t *testing.T) {
 			t.Errorf("nil terms: %v", err)
 		}
 	}
-	for _, d := range []int64{0, -4} {
-		if _, err := r.AppendTerms(nil, big.NewInt(6), big.NewInt(d)); !isText(err, number.TextReasonDenominator) {
-			t.Errorf("a denominator of %d: %v", d, err)
+	// A denominator not above zero is refused as the read of the text the write would write.
+	for _, o := range []number.RationalOptions{{}, {AllowLeadingZeros: true, AllowPlusSign: true,
+		AllowSeparators: true, AllowRadixPrefixes: true, AllowSpecialValues: true}, {MaxLength: figure(4)},
+		{MinLength: figure(5)}} {
+		f := must(number.NewRationalFormat(o))
+		for _, n := range []string{"6", "-6", "0", "123456789012345678901234567890"} {
+			for _, d := range []string{"0", "-4", "-123456789012345678901234567890"} {
+				numerator, _ := new(big.Int).SetString(n, 10)
+				denominator, _ := new(big.Int).SetString(d, 10)
+				text := n + "/" + d
+				_, err := f.AppendTerms(nil, numerator, denominator)
+				_, want := f.Parse(text)
+				if want == nil || err == nil || err.Error() != want.Error() || f.WritableTerms(numerator, denominator) {
+					t.Errorf("%+v, %s: %v, and its read %v", o, text, err, want)
+				}
+				var handed string
+				refusing := must(number.NewRationalFormat(number.RationalOptions{MaxLength: o.MaxLength,
+					MinLength: o.MinLength, WriteRefusal: rationalWrite{&handed}}))
+				_, err = refusing.AppendTerms(nil, numerator, denominator)
+				if s, ok := errors.AsType[*number.SyntaxError](want); ok && (err == nil ||
+					err.Error() != "syntax "+string(s.Reason)+" "+fmt.Sprint(s.Index) || handed != text) {
+					t.Errorf("%s handed a caller's refusal: %v, %q", text, err, handed)
+				}
+			}
 		}
 	}
 	if _, err := r.Append(nil, nil); !isText(err, number.TextReasonNil) || r.Writable(nil) {
@@ -213,6 +234,20 @@ func TestWhatAWriteIsHandedIsNotTrusted(t *testing.T) {
 			t.Errorf("%q is written as given", text)
 		}
 	}
+}
+
+// rationalWrite is a caller's refusal of a rational's write, which keeps the text it is handed.
+type rationalWrite struct{ handed *string }
+
+func (w rationalWrite) Syntax(text string, _ *number.RationalFormat, reason number.Reason, index int) error {
+	*w.handed = text
+	return fmt.Errorf("syntax %s %d", reason, index)
+}
+func (w rationalWrite) Length(_ *number.RationalFormat, c number.Constraint, count, bound int64) error {
+	return fmt.Errorf("length %s %d %d", c, count, bound)
+}
+func (w rationalWrite) Unwritable(_ *number.RationalFormat, reason number.TextReason) error {
+	return fmt.Errorf("unwritable %s", reason)
 }
 
 func isText(err error, reason number.TextReason) bool {
@@ -306,10 +341,19 @@ func TestAFormatAnswersItsOptions(t *testing.T) {
 		!lowSet || minSet || low.String() != "-9" || high.String() != "900" || step.String() != "3" {
 		t.Error("a made integer's options")
 	}
-	h := must(number.NewFloatFormat(number.FloatOptions{Width: number.WidthBinary32, HexFloat: true,
-		RefuseOverflow: true, AllowSpecialValues: true}))
-	if h.Width() != number.WidthBinary32 || !h.HexFloat() || !h.RefuseOverflow() || !h.AllowSpecialValues() ||
-		number.StandardFloat.Width() != number.WidthBinary64 || number.StandardFloat.HexFloat() {
+	h := must(number.NewFloatFormat(number.FloatOptions{Width: number.WidthBinary32, AllowHexFloats: true,
+		RefuseOverflow: true, AllowSpecialValues: true, Size: &number.IntegerSize{Bits: 8}}))
+	hSize, hSized := h.Size()
+	_, standardSized := number.StandardFloat.Size()
+	if h.Width() != number.WidthBinary32 || !h.AllowHexFloats() || !h.RefuseOverflow() || !h.AllowSpecialValues() ||
+		number.StandardFloat.Width() != number.WidthBinary64 || number.StandardFloat.AllowHexFloats() ||
+		!hSized || hSize != (number.IntegerSize{Bits: 8}) || standardSized {
 		t.Error("a float's options")
+	}
+	d := must(number.NewDecimalFormat(number.DecimalOptions{Size: &number.IntegerSize{Bits: 3401, Signed: true}}))
+	dSize, dSized := d.Size()
+	_, standardDecimalSized := number.StandardDecimal.Size()
+	if !dSized || dSize != (number.IntegerSize{Bits: 3401, Signed: true}) || standardDecimalSized {
+		t.Error("a decimal's size")
 	}
 }

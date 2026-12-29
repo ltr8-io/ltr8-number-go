@@ -3,6 +3,7 @@ package number
 import (
 	"cmp"
 	"math/big"
+	"math/bits"
 	"strconv"
 	"strings"
 )
@@ -14,9 +15,9 @@ import (
 // A Decimal never changes, and shares nothing with a caller that could change it. It has no
 // arithmetic: [Decimal.Unscaled] and [Decimal.Exponent] give what math/big needs for it.
 //
-// One that a [Parser] reads has the power of ten of its leading digit from -6176 to 6144, the range
-// of IEEE 754 decimal128 with its subnormals, and a zero has an exponent from -6176 to 0. One that
-// a program makes may have any power of ten.
+// One that a [DecimalFormat] reads has the power of ten of its leading digit from -6176 to 6144,
+// the range of IEEE 754 decimal128 with its subnormals, and a zero has an exponent from -6176 to 0.
+// One that a program makes may have any power of ten.
 type Decimal struct {
 	_ [0]func() // Two equal numbers may differ in their fields.
 
@@ -217,8 +218,14 @@ func (d Decimal) dividedByTen(n int64) (string, bool) {
 }
 
 // Whether the decimal is a whole number of steps, for a step above zero. It writes out no power of
-// ten, so an exponent of any size costs little.
+// ten, so an exponent of any size costs little, and makes nothing where the two unscaled values
+// have 19 digits or fewer.
 func (d Decimal) isMultipleOf(step Decimal) bool {
+	if n, ok := uint64Of(d.digits); ok {
+		if multiple, ok := multiple64(n, d.exponent, step); ok {
+			return multiple
+		}
+	}
 	digits, power := d.digits, d.exponent-step.exponent
 	if power < 0 {
 		var ok bool
@@ -231,6 +238,53 @@ func (d Decimal) isMultipleOf(step Decimal) bool {
 	tens := new(big.Int).Exp(big.NewInt(10), big.NewInt(power), modulus)
 	rest := integerOf(digits)
 	return rest.Mod(rest.Mul(rest, tens), modulus).Sign() == 0
+}
+
+// The value of at most 19 decimal digits, and false of more. It makes nothing.
+func uint64Of(digits string) (uint64, bool) {
+	if len(digits) > 19 {
+		return 0, false
+	}
+	var n uint64
+	for i := 0; i < len(digits); i++ {
+		n = n*10 + uint64(digits[i]-'0')
+	}
+	return n, true
+}
+
+// Whether n × 10^e is a whole number of a step above zero, and false in ok where the step's
+// unscaled value has more than 19 digits. It makes nothing.
+func multiple64(n uint64, e int64, step Decimal) (multiple, ok bool) {
+	m, ok := uint64Of(step.digits)
+	if !ok {
+		return false, false
+	}
+	if n == 0 {
+		return true, true
+	}
+	// n × 10^e over m × 10^k is whole where m × 10^(k-e) divides n, or m divides n × 10^(e-k).
+	power := e - step.exponent
+	if power < 0 {
+		if power < -19 {
+			return false, true // n has fewer than 20 digits, and is no multiple of 10^20.
+		}
+		tens := pow10[-power]
+		if n%tens != 0 {
+			return false, true
+		}
+		return (n/tens)%m == 0, true
+	}
+	// n × 10^power mod m, by squaring 10 modulo m; Rem64 reduces each product.
+	rest, base := n%m, uint64(10)
+	for ; power > 0; power >>= 1 {
+		if power&1 == 1 {
+			hi, lo := bits.Mul64(rest, base)
+			rest = bits.Rem64(hi, lo, m)
+		}
+		hi, lo := bits.Mul64(base, base)
+		base = bits.Rem64(hi, lo, m)
+	}
+	return rest == 0, true
 }
 
 func integerOf(digits string) *big.Int {

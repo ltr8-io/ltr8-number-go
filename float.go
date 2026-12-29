@@ -44,9 +44,11 @@ type FloatOptions struct {
 
 	// Width is the float read and written: binary64 unless it is set.
 	Width Width
-	// HexFloat reads and writes C's hexadecimal floating constant, "0x1.8p3", in place of a number.
-	// It reads no special value under any switch, and refuses a text that rounds to an infinity.
-	HexFloat bool
+	// AllowHexFloats reads C's hexadecimal floating constant, "0x1.8p3", its 'p' exponent required,
+	// beside a number: a text that opens with "0x" after its sign is read as one, and refused as
+	// one. Its 'p' is no exponent of a number, which RefuseExponent does not refuse, and a run of
+	// its digits is held to no bound on digits. A write is of a number whatever this is.
+	AllowHexFloats bool
 	// RefuseOverflow refuses a finite text that rounds to an infinity, which AllowSpecialValues
 	// reads as one. A format without that switch refuses it whatever this is.
 	RefuseOverflow bool
@@ -58,6 +60,10 @@ type FloatOptions struct {
 	Max          *Decimal // The greatest value.
 	ExclusiveMax *Decimal // What every value is below. It is not set with Max.
 	MultipleOf   *Decimal // What every value is a whole number of. It is above zero.
+
+	// Size is taken and judged where the format is made, as [IntegerOptions] has it, and a read and
+	// a write are as with none: the size of an integer judges an integer alone.
+	Size *IntegerSize
 
 	// ReadRefusal and WriteRefusal make the errors of a refused read and write. A nil interface is
 	// the library's own errors. A typed nil pointer in one is the caller's, and is called, as Go
@@ -83,6 +89,7 @@ type FloatFormat struct {
 	width    Width
 	hex      bool
 	overflow bool
+	size     *sizeRange
 	fb       floatBounds
 	read     FloatReadRefusal
 	write    FloatWriteRefusal
@@ -117,9 +124,13 @@ func NewFloatFormat(options FloatOptions) (*FloatFormat, error) {
 	if err != nil {
 		return nil, err
 	}
+	size, err := takeSize(options.Size, b, options.Width.bits())
+	if err != nil {
+		return nil, err
+	}
 	return &FloatFormat{textFormat: textFormat{r: r, made: true}, boundFormat: boundFormat{b},
-		width: options.Width, hex: options.HexFloat, overflow: options.RefuseOverflow, fb: fb,
-		read: options.ReadRefusal, write: options.WriteRefusal}, nil
+		width: options.Width, hex: options.AllowHexFloats, overflow: options.RefuseOverflow,
+		size: size, fb: fb, read: options.ReadRefusal, write: options.WriteRefusal}, nil
 }
 
 func (f *FloatFormat) check() {
@@ -131,18 +142,35 @@ func (f *FloatFormat) check() {
 // Width answers the option of that name.
 func (f *FloatFormat) Width() Width { f.check(); return f.width }
 
-// HexFloat answers the option of that name.
-func (f *FloatFormat) HexFloat() bool { f.check(); return f.hex }
+// AllowHexFloats answers the option of that name.
+func (f *FloatFormat) AllowHexFloats() bool { f.check(); return f.hex }
+
+// Size answers the size, and false where none is set.
+func (f *FloatFormat) Size() (IntegerSize, bool) { f.check(); return f.size.answer() }
 
 // RefuseOverflow answers the option of that name.
 func (f *FloatFormat) RefuseOverflow() bool { f.check(); return f.overflow }
 
-// Whether a read answers an infinity for a finite text that rounds to one.
-func (f *FloatFormat) readsInfinity() bool { return f.r.special && !f.hex && !f.overflow }
+// Whether a read answers an infinity for a finite text that rounds to one, a hexadecimal float's
+// too: the format reads an infinity, so it answers one.
+func (f *FloatFormat) readsInfinity() bool { return f.r.special && !f.overflow }
+
+// Whether the format reads a text as a hexadecimal float: it reads them, and the text opens with
+// "0x" after a sign, as the hexadecimal float's own production does.
+func hexPrefixed[T text](f *FloatFormat, text T, from, to int) bool {
+	if !f.hex {
+		return false
+	}
+	i := from
+	if i < to && (text[i] == '-' || text[i] == '+') {
+		i++
+	}
+	return i+1 < to && text[i] == '0' && text[i+1] == 'x'
+}
 
 func judgeFloat[T text](f *FloatFormat, text T, from, to int) (float64, fault) {
 	f.check()
-	p, flt := readNumber(&f.r, text, from, to, f.hex)
+	p, flt := readNumber(&f.r, text, from, to, hexPrefixed(f, text, from, to))
 	if flt.kind != noFault {
 		return 0, flt
 	}
@@ -177,7 +205,7 @@ func exactMultiple[T text](text T, from, to int, p parts, step Decimal) bool {
 		setRun(&v, text, p.digits, radixOf(text, p), false)
 		return NewDecimalFromBigInt(v.asBig(), 0).isMultipleOf(step)
 	}
-	return significandOf(text, p).decimal().isMultipleOf(step)
+	return significandOf(text, p).isMultipleOf(step)
 }
 
 // The parts of a text moved by an offset, as a part of a larger text has them.
@@ -230,8 +258,8 @@ func refuseFloat[T text](f *FloatFormat, text T, from, to int, flt fault) error 
 // digits, a special value, the bounds on the float, and the step on the text's exact value.
 func (f *FloatFormat) judgeWrite(value float64, s *spelt) fault {
 	f.check()
-	s.n = len(appendFloat(s.buf[:0], value, f.width.bits(), f.r.noExponent, f.hex))
-	p, flt := readNumber(&f.r, s.text(), 0, s.n, f.hex)
+	s.n = len(appendFloat(s.buf[:0], value, f.width.bits(), f.r.noExponent))
+	p, flt := readNumber(&f.r, s.text(), 0, s.n, false)
 	if flt.kind != noFault {
 		return flt
 	}

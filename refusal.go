@@ -113,12 +113,12 @@ type RationalReadRefusal interface {
 // of the library's own. A method handed text is handed the text the write would have written, or
 // that given to AppendString, and never the value. Each answers the error, which must not be nil.
 type RationalWriteRefusal interface {
-	// Syntax is of a text that the read refuses for its form: of a text as given.
+	// Syntax is of a text that the read refuses for its form: of a text as given, or of terms whose
+	// denominator is not above zero, handed the text they would have written.
 	Syntax(text string, f *RationalFormat, reason Reason, index int) error
 	// Length is of a text of a length the format does not admit, count its code points.
 	Length(f *RationalFormat, constraint Constraint, count, bound int64) error
-	// Unwritable is of a nil, as TextReasonNil, or a denominator not above zero, as
-	// TextReasonDenominator.
+	// Unwritable is of a nil, as TextReasonNil.
 	Unwritable(f *RationalFormat, reason TextReason) error
 }
 

@@ -3,6 +3,7 @@ package number
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -36,6 +37,12 @@ type DecimalWriterOptions struct {
 // 10^-2 is "1.5". A zero has no sign, nor does a value that rounds to one. The text is RFC 8259's
 // number, and reads back to the value once rounded. A writer never changes, and may be used by many
 // goroutines at once. Its zero value panics wherever it is used: [NewDecimalWriter] makes one.
+//
+// A text longer than 2^29 - 24 code points, 536,870,888, is refused before any of it is built, as a
+// [*ConstraintError] of [ConstraintMaxLength] whose Count is the text's length and whose Bound is
+// that figure, which no option moves. Such a text is of a vast exponent, positive where
+// MaxIntegerDigits is not set, or negative where MaxFractionDigits is not. The figure is the one
+// the hub gives the writer of decimal-text, so that every host writes the same texts.
 type DecimalWriter struct {
 	_           [0]func() // A writer is compared by its identity.
 	made        bool
@@ -100,12 +107,47 @@ func (w *DecimalWriter) MaxIntegerDigits() (int64, bool) {
 	return w.maxInteger, w.maxInteger != 0
 }
 
-// A value rounded: its digits, of which the last places are after the point.
+// writtenLimit is the most code points a DecimalWriter writes: 2^29 - 24, the figure of the hub's
+// docs/differences.md for the writer of decimal-text.
+const writtenLimit = 1<<29 - 24
+
+// A value rounded: its digits, of which the last places are after the point, and the layout of its
+// text.
 type rounded struct {
 	digits   string // With no zero before them; "" of a zero.
 	places   int64
 	negative bool
 	carry    bool // Whether a 1 opens the digits, which rounding carried into.
+
+	tens    int64  // The zeros written after the integer digits.
+	written string // The fraction's digits, with no trailing zero.
+	leading int64  // The zeros of the fraction before them.
+	fill    int64  // The places written, zeros past the digits among them.
+}
+
+// lay out the text of a value rounded, of its exponent, and answer its length in code points.
+func (r *rounded) lay(w *DecimalWriter, exponent int64) int64 {
+	// The zeros after the integer digits, which a zero, of none, writes none of.
+	r.tens = max(exponent, 0)
+	length := int64(1) // The "0" where no integer digit is.
+	if r.negative {
+		length++
+	}
+	if whole := r.integerDigits(); whole > 0 {
+		length = length - 1 + whole + r.tens
+	}
+	fraction := r.digits[r.integerDigits():]
+	r.written = strings.TrimRight(fraction, "0")
+	r.leading = r.places - int64(len(fraction))
+	r.fill = r.leading + int64(len(r.written))
+	if r.written == "" {
+		r.fill = 0
+	}
+	r.fill = max(r.fill, w.minFraction)
+	if r.fill > 0 {
+		length += 1 + r.fill
+	}
+	return length
 }
 
 func (w *DecimalWriter) round(d Decimal) rounded {
@@ -164,42 +206,44 @@ func increment(digits string) (string, bool) {
 // The digits before the point of a value rounded.
 func (r rounded) integerDigits() int64 { return max(int64(len(r.digits))-r.places, 0) }
 
-// judge refuses a value of more integer digits, once rounded, than MaxIntegerDigits. It counts them
-// from the exponent where that is positive, before any is written.
-func (w *DecimalWriter) judge(d Decimal) (rounded, fault) {
+// judge refuses a value of more integer digits, once rounded, than MaxIntegerDigits, and then one
+// whose text is longer than writtenLimit. It counts them from the exponent where that is positive,
+// before any is written, and answers the text's length.
+func (w *DecimalWriter) judge(d Decimal) (rounded, int64, fault) {
 	w.check()
 	if w.maxInteger != 0 && d.digits != "" && d.exponent >= 0 {
 		if int64(len(d.digits))+d.exponent > w.maxInteger {
-			return rounded{}, fault{kind: constraintKind, constraint: ConstraintMaxIntegerDigits,
+			return rounded{}, 0, fault{kind: constraintKind, constraint: ConstraintMaxIntegerDigits,
 				bound: w.maxInteger}
 		}
 	}
 	r := w.round(d)
 	if w.maxInteger != 0 && r.digits != "" && r.integerDigits()+max(d.exponent, 0) > w.maxInteger {
-		return rounded{}, fault{kind: constraintKind, constraint: ConstraintMaxIntegerDigits,
+		return rounded{}, 0, fault{kind: constraintKind, constraint: ConstraintMaxIntegerDigits,
 			bound: w.maxInteger}
 	}
-	return r, fault{}
+	length := r.lay(w, d.exponent)
+	if length > writtenLimit {
+		return rounded{}, length, lengthFault(ConstraintMaxLength, writtenLimit)
+	}
+	return r, length, fault{}
 }
 
 // Append writes a decimal, and refuses one of more integer digits, once rounded, than
-// MaxIntegerDigits, as a [*ConstraintError] whose Bound is the figure. A refused write answers dst
-// as it is.
+// MaxIntegerDigits, as a [*ConstraintError] whose Bound is the figure, and then one whose text is
+// longer than 2^29 - 24 code points. A refused write answers dst as it is.
 func (w *DecimalWriter) Append(dst []byte, value Decimal) ([]byte, error) {
-	r, flt := w.judge(value)
+	r, length, flt := w.judge(value)
 	if flt.kind != noFault {
-		return dst, flt.err()
+		return dst, flt.errCounted(length)
 	}
+	dst = slices.Grow(dst, int(length))
 	if r.negative {
 		dst = append(dst, '-')
 	}
-	tens := max(value.exponent, 0)
-	if r.digits == "" {
-		tens = 0
-	}
 	if whole := r.integerDigits(); whole > 0 {
 		dst = append(dst, r.digits[:whole]...)
-		for range tens {
+		for range r.tens {
 			dst = append(dst, '0')
 		}
 	} else {
@@ -207,26 +251,16 @@ func (w *DecimalWriter) Append(dst []byte, value Decimal) ([]byte, error) {
 	}
 	// The fraction: the places of the digits, zeros before them, and no trailing zero past the
 	// least.
-	fraction := r.places
-	written := strings.TrimRight(r.digits[r.integerDigits():], "0")
-	leading := fraction - int64(len(r.digits[r.integerDigits():]))
-	places := leading + int64(len(written))
-	if written == "" {
-		places = 0
-	}
-	if places < w.minFraction {
-		places = w.minFraction
-	}
-	if places == 0 {
+	if r.fill == 0 {
 		return dst, nil
 	}
 	dst = append(dst, '.')
-	for i := int64(0); i < places; i++ {
-		switch at := i - leading; {
-		case at < 0 || at >= int64(len(written)):
+	for i := int64(0); i < r.fill; i++ {
+		switch at := i - r.leading; {
+		case at < 0 || at >= int64(len(r.written)):
 			dst = append(dst, '0')
 		default:
-			dst = append(dst, written[at])
+			dst = append(dst, r.written[at])
 		}
 	}
 	return dst, nil
@@ -234,6 +268,6 @@ func (w *DecimalWriter) Append(dst []byte, value Decimal) ([]byte, error) {
 
 // Writable reports whether [DecimalWriter.Append] writes a value. It makes no error.
 func (w *DecimalWriter) Writable(value Decimal) bool {
-	_, flt := w.judge(value)
+	_, _, flt := w.judge(value)
 	return flt.kind == noFault
 }

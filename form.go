@@ -17,15 +17,17 @@ const (
 	KindNaN          Kind = "nan"           // ".nan"
 	KindInfinity     Kind = "infinity"      // ".inf" or ".infinity"
 
-	// What ParseHexFloat and ParseHexFloat32 read. No Form that a caller has is one.
+	// What a FloatFormat of AllowHexFloats reads a hexadecimal float as. No Form that a caller has
+	// is one.
 	kindHexFloat Kind = "hex-float"
 )
 
 // A Form is a number as it is written, taken apart. Each part is as in the text, separators and
 // all, and shares its memory. A part that is not written is empty.
 //
-// Its values are those that a [Parser] of no option reads from the text: they refuse what it
-// refuses. The zero Form is that of an empty text, and has no value.
+// Its values are those that a format of the grammar's options reads from the text: they refuse
+// what it refuses, but that Float64 reads every special value. The zero Form is that of an empty
+// text, and has no value.
 type Form struct {
 	_         [0]func() // Two of one text may differ: each has the MaxLength of its grammar.
 	text      string
@@ -72,14 +74,14 @@ func (f Form) ExponentSign() string { return f.part(f.parts.exponentSign) }
 // Exponent is the digits of a float's exponent.
 func (f Form) Exponent() string { return f.part(f.parts.exponent) }
 
-// Int64 is the value of an integer, as [Parser.ParseInt64] reads it.
+// Int64 is the value of an integer, as [IntegerFormat.ParseInt64] reads it.
 func (f Form) Int64() (int64, error) { return f.int64(false) }
 
-// BigInt is the value of an integer, as [Parser.ParseBigInt] reads it.
+// BigInt is the value of an integer, as [IntegerFormat.Parse] reads it.
 func (f Form) BigInt() (*big.Int, error) { return f.bigInt(false) }
 
-// Float64 is the nearest float64, as [Parser.ParseFloat64] reads it: an infinity where the number
-// is past the greatest.
+// Float64 is the nearest float64, as [FloatFormat.Parse] reads it under AllowSpecialValues: an
+// infinity where the number is past the greatest.
 func (f Form) Float64() (float64, error) {
 	if f.parts.kind == "" {
 		return 0, &SyntaxError{ReasonEnd, 0}
@@ -87,7 +89,7 @@ func (f Form) Float64() (float64, error) {
 	return f.round(64), nil
 }
 
-// Decimal is the exact value, as [Parser.ParseDecimal] reads it.
+// Decimal is the exact value, as [DecimalFormat.Parse] reads it.
 func (f Form) Decimal() (Decimal, error) {
 	if err := f.finite(); err != nil {
 		return Decimal{}, err
