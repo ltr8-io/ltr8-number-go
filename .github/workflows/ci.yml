@@ -36,8 +36,14 @@ jobs:
           check-latest: true
           cache: false
 
-      # TestHub asks the library every case of the suite that the port does not declare it lacks, and
-      # fails where it finds none.
+      # The shared reader in hubsuite/ runs the hub's own tool to plant faults in the suite, which
+      # needs a Python of 3.13 or later.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      # The shared reader in hubsuite/ asks the library every case of the suite but those of the
+      # capabilities it lacks, and fails where it finds none.
       - name: Fetch the hub's conformance suite
         run: ./scripts/fetch-references.sh
 
