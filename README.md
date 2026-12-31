@@ -15,11 +15,11 @@ https://ltr8.io/number/go. The documentation of the ltr8 libraries is published 
 https://ltr8.io.
 
 ```
-go get ltr8.io/number@v1.0.0
+go get ltr8.io/number@v1.1.0
 ```
 
-This README describes the module's `main`, which is not released. Version 1.0.0 has a `Parser`
-in place of the formats: From 1.0.0, below, gives the call that replaces each of its reads.
+Version 1.0.0 has a `Parser` in place of the formats: From 1.0.0, below, gives the call that
+replaces each of its reads.
 
 ## Use
 
