@@ -3,15 +3,12 @@
 What each version of `ltr8.io/number` changed. Its `MAJOR.MINOR` is the project's, the same in every
 port; its patch is this port's own.
 
-## Unreleased
+## 1.1.0 - YYYY-MM-DD
 
 The parser becomes five formats, which read and write a number under one set of options each, for
 ltr8-io/ltr8-io-standards#99, as the hub's `docs/surface.md` describes them. Against 1.0.0 it
 removes released names and moves released answers where the hub's rules move them; each is listed
 here.
-
-The suite's pin moves to ltr8-io/ltr8-number at `2d0f2c2`, written to version 3 of the case
-format, and the suite is asked by the family's shared reader in `hubsuite/`.
 
 What a caller of 1.0.0 loses:
 
@@ -82,8 +79,8 @@ What it gains:
   denominator is not above zero as the read of their text refuses it, `6/0` and `6/-4`
   `CHARACTER` at 2.
 - `ConstraintError.Count`, the text's length in code points, beside its `Bound`, of a read or of
-  the text a write would have written, and -1 on every other constraint. `ConstraintError.Digits`,
-  whether the bound counted the digits of a value written out; `ConstraintError.Signed`, of a size.
+  the text a write would have written, and -1 on every other constraint. `ConstraintError.Signed`,
+  of a size.
 
 What it must change:
 
