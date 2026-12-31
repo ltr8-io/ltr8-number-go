@@ -79,8 +79,8 @@ What it gains:
   denominator is not above zero as the read of their text refuses it, `6/0` and `6/-4`
   `CHARACTER` at 2.
 - `ConstraintError.Count`, the text's length in code points, beside its `Bound`, of a read or of
-  the text a write would have written, and -1 on every other constraint. `ConstraintError.Digits`,
-  whether the bound counted the digits of a value written out; `ConstraintError.Signed`, of a size.
+  the text a write would have written, and -1 on every other constraint. `ConstraintError.Signed`,
+  of a size.
 
 What it must change:
 
